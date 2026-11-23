@@ -1,0 +1,31 @@
+# Explicit production profile; local development settings remain separate.
+spring:
+  datasource:
+    url: ${LAST_DB_URL}
+    username: ${LAST_DB_USERNAME}
+    password: ${LAST_DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+  rabbitmq:
+    host: ${LAST_RABBIT_HOST}
+    username: ${LAST_RABBIT_USERNAME}
+    password: ${LAST_RABBIT_PASSWORD}
+    connection-timeout: 5s
+  data:
+    redis:
+      host: ${LAST_REDIS_HOST}
+      password: ${LAST_REDIS_PASSWORD}
+      connect-timeout: 2s
+      timeout: 2s
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true

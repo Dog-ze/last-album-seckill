@@ -1,0 +1,166 @@
+:root {
+  --fan-base: #f1f2f5;
+  --fan-surface: #ffffff;
+  --fan-ink: #1e2430;
+  --fan-muted: #7d8490;
+  --fan-line: #d9dde4;
+  --fan-button: #40516e;
+  --fan-accent: #e5665c;
+  font-family: Inter, "Microsoft YaHei", "PingFang SC", sans-serif;
+  color: var(--fan-ink);
+  background: var(--fan-base);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; }
+html, body { min-width: 320px; min-height: 100vh; margin: 0; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+
+.fan-page { min-height: 100vh; padding: 28px 20px 48px; background: var(--fan-base); }
+.shell { width: min(100%, 430px); margin: 0 auto; }
+
+.brand { display: flex; align-items: center; gap: 9px; margin: 0 0 20px 3px; color: var(--fan-ink); font-size: 20px; font-weight: 820; letter-spacing: .02em; }
+.record-mark { position: relative; display: block; width: 17px; height: 17px; border-radius: 5px; background: var(--fan-accent); transform: rotate(-9deg); }
+.record-mark::after { position: absolute; top: 5px; left: 5px; width: 7px; height: 7px; content: ''; border-radius: 50%; background: var(--fan-base); }
+
+.album-hero { height: 178px; margin: 0 0 27px; overflow: hidden; border-radius: 16px; background-color: #e5e8ee; background-image: url('./assets/community-albums.png'); background-position: center; background-repeat: no-repeat; background-size: cover; box-shadow: 0 10px 22px rgba(44, 53, 69, .08); }
+
+.auth-intro { margin: 0 4px 26px; }
+.auth-intro h1 { margin: 0 0 9px; font-size: 32px; font-weight: 780; letter-spacing: -.055em; line-height: 1.22; }
+.subtitle { margin: 0; color: var(--fan-muted); font-size: 15px; line-height: 1.65; }
+
+.auth-card, .profile-card { padding: 25px 24px; border: 1px solid rgba(218, 222, 229, .68); border-radius: 16px; background: var(--fan-surface); box-shadow: 0 8px 22px rgba(35, 43, 58, .04); }
+.field { display: block; margin-bottom: 21px; }
+.field span { display: block; margin: 0 0 9px; color: #2a303b; font-size: 15px; font-weight: 700; }
+.field input { width: 100%; height: 52px; padding: 0 15px; border: 1px solid var(--fan-line); border-radius: 10px; outline: none; color: var(--fan-ink); background: #fafbfc; transition: border-color .16s ease, box-shadow .16s ease, background .16s ease; }
+.field input::placeholder { color: #a5abb6; }
+.field input:focus { border-color: var(--fan-accent); background: #fff; box-shadow: inset 3px 0 0 var(--fan-accent), 0 0 0 3px rgba(229, 102, 92, .1); }
+
+.primary-button, .secondary-button { width: 100%; min-height: 50px; border-radius: 10px; font-weight: 720; transition: background .16s ease, transform .16s ease; }
+.primary-button { position: relative; border: 0; color: #fff; background: var(--fan-button); }
+.primary-button::after { position: absolute; top: 0; right: 0; width: 10px; height: 10px; content: ''; background: var(--fan-accent); }
+.primary-button:hover:not(:disabled) { background: #34445f; transform: translateY(-1px); }
+.primary-button:active:not(:disabled) { transform: translateY(0); }
+.primary-button:disabled { cursor: not-allowed; opacity: .55; }
+.secondary-button { border: 1px solid var(--fan-line); color: var(--fan-ink); background: #fff; }
+.secondary-button:hover { border-color: #b6bdc9; background: #fafbfc; }
+.primary-button:focus-visible, .secondary-button:focus-visible, .switch-link a:focus-visible { outline: 3px solid rgba(229, 102, 92, .24); outline-offset: 3px; }
+
+.form-error { min-height: 21px; margin: 0 0 12px; color: #c84c47; font-size: 14px; }
+.switch-link { margin: 21px 0 0; color: var(--fan-muted); text-align: center; font-size: 14px; }
+.switch-link a { color: var(--fan-accent); font-weight: 720; text-decoration-color: rgba(229, 102, 92, .5); text-underline-offset: 4px; }
+
+.profile-card { margin-top: 64px; }
+.profile-card h1 { margin: 0 0 10px; font-size: 29px; letter-spacing: -.04em; }
+.profile-id { margin: 0 0 25px; color: var(--fan-muted); }
+.user-info { display: grid; gap: 1px; margin: 23px 0; overflow: hidden; border: 1px solid var(--fan-line); border-radius: 10px; background: var(--fan-line); }
+.user-info div { padding: 14px 15px; background: #fff; }
+.user-info span { display: block; margin-bottom: 5px; color: #88909d; font-size: 12px; }
+.user-info strong { color: var(--fan-ink); font-size: 16px; }
+.status-dot { display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: #6c7e8a; }
+
+.fan-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.fan-nav .brand { margin: 0; text-decoration: none; }
+.profile-link { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 13px 0 22px; clip-path: polygon(0 50%, 15px 0, 100% 0, 100% 100%, 15px 100%); color: #fff; background: var(--fan-button); font-size: 12px; font-weight: 700; line-height: 1; text-decoration: none; transition: background .15s ease; }
+.profile-link:hover { background: #2e3d58; }
+.profile-link:focus-visible { outline: 3px solid rgba(229,102,92,.24); outline-offset: 2px; }
+.fan-activity-hero { display: flex; align-items: flex-end; gap: 18px; margin-bottom: 16px; padding: 18px; overflow: hidden; border-radius: 16px; color: #fff; background: #40516e; box-shadow: 0 10px 22px rgba(44, 53, 69, .1); }
+.fan-activity-cover { width: 116px; height: 116px; flex: 0 0 116px; overflow: hidden; border-radius: 10px; background-position: center; background-size: cover; box-shadow: 4px 4px 0 rgba(229, 102, 92, .8); }
+.fan-activity-cover-empty { display: grid; place-items: end start; padding: 12px; background: linear-gradient(135deg, #1e2430 0%, #1e2430 55%, #e5665c 55%, #e5665c 100%); font-size: 12px; font-weight: 800; letter-spacing: .09em; line-height: 1.2; }
+.fan-activity-hero-content { min-width: 0; }
+.fan-status-badge { display: inline-flex; margin-bottom: 10px; padding: 5px 8px; border-radius: 999px; color: #40516e; background: #fff; font-size: 12px; font-weight: 800; }
+.fan-activity-hero h1 { margin: 0 0 7px; font-size: 24px; line-height: 1.18; letter-spacing: -.045em; }
+.fan-activity-artist, .fan-activity-name { margin: 0; color: rgba(255, 255, 255, .78); font-size: 14px; line-height: 1.55; }
+.fan-activity-name { margin-top: 5px; color: #fff; font-weight: 700; }
+.fan-countdown-card { margin-bottom: 14px; padding: 19px; border: 1px solid var(--fan-line); border-radius: 14px; background: #fff; }
+.fan-countdown-card span, .fan-countdown-card p { display: block; margin: 0; color: var(--fan-muted); font-size: 13px; }
+.fan-countdown-card strong { display: block; margin: 8px 0; color: var(--fan-ink); font-size: 29px; letter-spacing: -.04em; }
+.fan-price-card { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin-bottom: 16px; overflow: hidden; border: 1px solid var(--fan-line); border-radius: 14px; background: var(--fan-line); }
+.fan-price-card div { padding: 16px; background: #fff; }
+.fan-price-card span { display: block; margin-bottom: 7px; color: var(--fan-muted); font-size: 12px; }
+.fan-price-card strong { color: var(--fan-ink); font-size: 20px; }
+.fan-price-card div:first-child strong { color: var(--fan-accent); }
+.fan-price-card small { color: var(--fan-muted); font-size: 13px; font-weight: 500; }
+.activity-action-button { margin-bottom: 16px; }
+.fan-section { margin-bottom: 14px; padding: 20px 18px; border: 1px solid var(--fan-line); border-radius: 14px; background: #fff; }
+.fan-section h2 { margin: 0 0 14px; color: var(--fan-ink); font-size: 17px; }
+.fan-description { margin: 0; color: #586270; font-size: 14px; line-height: 1.8; white-space: pre-wrap; }
+.fan-track-list { display: grid; gap: 1px; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--fan-line); border-radius: 10px; list-style: none; background: var(--fan-line); }
+.fan-track-list li { display: grid; grid-template-columns: 32px 1fr auto; gap: 8px; align-items: center; padding: 12px; background: #fff; }
+.fan-track-list span { color: var(--fan-accent); font-size: 12px; font-weight: 800; }
+.fan-track-list strong { min-width: 0; overflow: hidden; color: var(--fan-ink); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.fan-track-list small { color: var(--fan-muted); font-size: 12px; }
+.fan-rule-section { margin-bottom: 30px; }
+.fan-rule-list { display: grid; gap: 10px; margin: 0; padding-left: 20px; color: #586270; font-size: 14px; line-height: 1.65; }
+.fan-empty-text, .activity-loading { margin: 0; padding: 24px 18px; border: 1px dashed var(--fan-line); border-radius: 12px; color: var(--fan-muted); text-align: center; font-size: 14px; }
+.activity-entry-button { display: flex; align-items: center; justify-content: center; margin-bottom: 12px; text-decoration: none; }
+.order-page-heading { margin: 0 2px 20px; }
+.order-page-heading h1 { margin: 0 0 8px; color: var(--fan-ink); font-size: 29px; letter-spacing: -.045em; }
+.order-page-heading p { margin: 0; color: var(--fan-muted); font-size: 14px; line-height: 1.6; }
+.order-list { display: grid; gap: 12px; }
+.order-card { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 14px; padding: 14px; border: 1px solid var(--fan-line); border-radius: 14px; background: #fff; }
+.order-cover { display: grid; width: 82px; height: 82px; place-items: end start; overflow: hidden; border-radius: 9px; background-position: center; background-size: cover; box-shadow: 3px 3px 0 rgba(229, 102, 92, .72); }
+.order-cover-empty { padding: 10px; background: linear-gradient(135deg, #1e2430 0%, #1e2430 55%, #e5665c 55%, #e5665c 100%); color: #fff; font-size: 10px; font-weight: 800; letter-spacing: .08em; line-height: 1.2; }
+.order-main { min-width: 0; }
+.order-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.order-title-row h2 { margin: 0 0 4px; overflow: hidden; color: var(--fan-ink); font-size: 17px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.order-title-row p, .order-no, .order-time { margin: 0; color: var(--fan-muted); font-size: 12px; line-height: 1.55; }
+.order-status { flex: 0 0 auto; padding: 4px 7px; border-radius: 999px; color: var(--fan-button); background: #eef1f5; font-size: 11px; font-weight: 800; }
+.order-no { margin-top: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.order-info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 10px 0; overflow: hidden; border: 1px solid var(--fan-line); border-radius: 8px; background: var(--fan-line); }
+.order-info-grid div { padding: 9px; background: #fafbfc; }
+.order-info-grid span { display: block; margin-bottom: 4px; color: var(--fan-muted); font-size: 11px; }
+.order-info-grid strong { color: var(--fan-ink); font-size: 13px; }
+.order-info-grid div:first-child strong { color: var(--fan-accent); }
+.order-pay-button { min-height: 42px; height: 42px; margin-top: 12px; }
+
+@media (max-width: 480px) {
+  .fan-page { padding: 22px 16px 40px; }
+  .brand { margin-bottom: 17px; font-size: 19px; }
+  .album-hero { height: 156px; margin-bottom: 23px; }
+  .auth-intro h1 { font-size: 29px; }
+  .auth-card, .profile-card { padding: 22px 18px; }
+  .field { margin-bottom: 18px; }
+  .field input, .primary-button, .secondary-button { min-height: 48px; height: 48px; }
+  .profile-card { margin-top: 48px; }
+  .fan-activity-hero { gap: 14px; padding: 15px; }
+  .fan-activity-cover { width: 96px; height: 96px; flex-basis: 96px; }
+  .fan-activity-hero h1 { font-size: 21px; }
+}
+
+@media (max-width: 430px) {
+  .fan-page { padding: 18px 12px 32px; }
+  .fan-nav { margin-bottom: 14px; }
+  .fan-activity-hero { gap: 12px; margin-bottom: 12px; padding: 12px; border-radius: 13px; }
+  .fan-activity-cover { width: 76px; height: 76px; flex-basis: 76px; border-radius: 8px; }
+  .fan-activity-cover-empty { padding: 8px; font-size: 9px; }
+  .fan-status-badge { margin-bottom: 7px; padding: 4px 7px; font-size: 11px; }
+  .fan-activity-hero h1 { margin-bottom: 4px; font-size: 19px; }
+  .fan-activity-artist, .fan-activity-name { font-size: 12px; line-height: 1.4; }
+  .fan-activity-name { margin-top: 3px; }
+  .fan-countdown-card { margin-bottom: 10px; padding: 14px; border-radius: 12px; }
+  .fan-countdown-card strong { margin: 6px 0; font-size: 24px; }
+  .fan-price-card { margin-bottom: 12px; border-radius: 12px; }
+  .fan-price-card div { padding: 13px 12px; }
+  .fan-price-card strong { font-size: 18px; }
+  .activity-action-button { min-height: 44px; margin-bottom: 12px; }
+  .fan-section { margin-bottom: 10px; padding: 15px 14px; border-radius: 12px; }
+  .fan-section h2 { margin-bottom: 10px; font-size: 16px; }
+  .fan-description, .fan-rule-list { font-size: 13px; line-height: 1.65; }
+  .fan-track-list li { padding: 10px; }
+  .fan-rule-section { margin-bottom: 22px; }
+  .order-page-heading { margin-bottom: 16px; }
+  .order-page-heading h1 { font-size: 26px; }
+  .order-card { grid-template-columns: 68px minmax(0, 1fr); gap: 11px; padding: 12px; border-radius: 12px; }
+  .order-cover { width: 68px; height: 68px; }
+  .order-cover-empty { padding: 8px; font-size: 8px; }
+  .order-title-row h2 { font-size: 15px; }
+  .order-info-grid div { padding: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}

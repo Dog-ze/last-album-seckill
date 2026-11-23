@@ -1,0 +1,56 @@
+spring:
+  config:
+    import:
+      - optional:file:./config/application-local.yml
+      - optional:file:./LAST/config/application-local.yml
+  datasource:
+    url: ${LAST_DB_URL:jdbc:mysql://localhost:3306/album_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${LAST_DB_USERNAME:root}
+    password: ${LAST_DB_PASSWORD:}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 5MB
+  # Bound Redis calls while a compensation transaction holds request/activity locks.
+  data:
+    redis:
+      timeout: 3s
+      connect-timeout: 3s
+  rabbitmq:
+    listener:
+      type: simple
+      simple:
+        default-requeue-rejected: false
+        auto-startup: true
+        retry:
+          enabled: true
+          max-retries: 2
+          initial-interval: 1s
+          multiplier: 2
+          max-interval: 10s
+    host: ${LAST_RABBIT_HOST:localhost}
+    port: ${LAST_RABBIT_PORT:5672}
+    username: ${LAST_RABBIT_USERNAME:guest}
+    password: ${LAST_RABBIT_PASSWORD:}
+
+album:
+  upload:
+    root-dir: ./uploads
+
+# Enable only after schema migration and RabbitMQ failure policies are verified.
+app:
+  admin:
+    initial-password: ${LAST_ADMIN_INITIAL_PASSWORD:}
+  seckill-cleanup:
+    enabled: true
+    fixed-delay-ms: 30000
+    stale-after-seconds: 120
+    batch-size: 100
+    max-batches-per-run: 5

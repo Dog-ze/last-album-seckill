@@ -1,0 +1,12 @@
+# Copy this file to application-local.yml in the same directory.
+# The real application-local.yml is ignored by Git and stays outside the JAR.
+spring:
+  datasource:
+    password: ${LAST_DB_PASSWORD:YOUR_DATABASE_PASSWORD}
+  rabbitmq:
+    password: ${LAST_RABBIT_PASSWORD:YOUR_RABBITMQ_PASSWORD}
+
+# Optional overrides may also be added here:
+# spring.datasource.url / spring.datasource.username
+# spring.rabbitmq.host / spring.rabbitmq.port / spring.rabbitmq.username
+# spring.data.redis.host / spring.data.redis.port / spring.data.redis.password

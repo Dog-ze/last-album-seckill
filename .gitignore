@@ -1,0 +1,46 @@
+# Dependencies and generated output
+**/node_modules/
+**/target/
+**/dist/
+**/dist-ssr/
+**/build/
+**/coverage/
+*.log
+
+# Local credentials and environment overrides
+.env
+.env.*
+!.env.example
+**/application-local.yml
+**/application-local.yaml
+**/application-*.local.yml
+**/application-*.local.yaml
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Runtime uploads, database/Redis snapshots and local backups
+**/uploads/
+**/.local-backups/
+dump.rdb
+appendonly.aof
+appendonlydir/
+*.sql.gz
+
+# Local reports; publish only the consolidated database script and instructions
+/LAST/reports/
+/LAST/sql/*
+!/LAST/sql/last-required-schema.sql
+!/LAST/sql/README.md
+
+# Editor and operating system files
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+.DS_Store
+Thumbs.db
+Desktop.ini
