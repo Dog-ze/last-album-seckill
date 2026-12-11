@@ -3,8 +3,10 @@ package com.album.last.notification.realtime;
 /**
  * 通知创建事件。
  *
- * 只保存接收用户 ID。
- * 通知详情仍由前端通过原有通知接口查询。
+ * 平台客服回复附带咨询会话 ID，其他通知只携带接收用户 ID。
  */
-public record NotificationCreated(Long userId) {
+public record NotificationCreated(Long userId, Long platformConversationId) {
+    public NotificationCreated(Long userId) {
+        this(userId, null);
+    }
 }

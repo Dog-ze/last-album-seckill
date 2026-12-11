@@ -14,6 +14,10 @@ public class DurableReservationService {
     private final SeckillRequestRepository requests;
     private final SeckillRedisService redis;
     private final com.album.last.activity.ActivityRepository activities;
+    public boolean isDefinitelySoldOut(Long activityId, Long userId) {
+        return redis.isDefinitelySoldOut(activityId, userId);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW, timeout = 10)
     public SeckillRedisResult trySeckill(String id, Long activityId, Long userId) {
         var request = requests.findByRequestIdForUpdate(id)

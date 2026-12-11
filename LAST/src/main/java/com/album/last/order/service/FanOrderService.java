@@ -4,13 +4,15 @@ import com.album.last.album.AlbumEntity;
 import com.album.last.album.AlbumRepository;
 import com.album.last.activity.ActivityEntity;
 import com.album.last.activity.ActivityRepository;
-import com.album.last.activity.ActivityStatus;
 import com.album.last.auth.LoginUser;
 import com.album.last.notification.service.NotificationService;
 import com.album.last.order.OrderEntity;
 import com.album.last.order.OrderRepository;
 import com.album.last.order.OrderSource;
 import com.album.last.order.OrderStatus;
+import com.album.last.order.refund.RefundRequestEntity;
+import com.album.last.order.refund.RefundRequestRepository;
+import com.album.last.order.refund.RefundRequestResponse;
 import com.album.last.order.vo.OrderResponse;
 import com.album.last.waitlist.WaitlistEntryRepository;
 import com.album.last.waitlist.WaitlistStatus;
@@ -39,6 +41,7 @@ public class FanOrderService {
     // 统一处理超时订单。
     private final OrderTimeoutService orderTimeoutService;
     private final NotificationService notificationService;
+    private final RefundRequestRepository refundRequestRepository;
 
     /**
      * 查询当前登录粉丝的订单。
@@ -62,6 +65,10 @@ public class FanOrderService {
         return toResponses(rows);
     }
     private List<OrderResponse> toResponses(List<OrderEntity> orders) {
+        if (orders.isEmpty()) {
+            return List.of();
+        }
+
         Set<Long> albumIds = orders.stream()
                 .map(OrderEntity::getAlbumId)
                 .collect(Collectors.toSet());
@@ -86,6 +93,12 @@ public class FanOrderService {
                         Function.identity()
                 ));
 
+        Set<Long> orderIds = orders.stream().map(OrderEntity::getId).collect(Collectors.toSet());
+        Map<Long, RefundRequestResponse> refundRequests = refundRequestRepository
+                .findLatestByOrderIds(orderIds)
+                .stream()
+                .collect(Collectors.toMap(RefundRequestEntity::getOrderId, RefundRequestResponse::from));
+
         LocalDateTime now = LocalDateTime.now();
 
         return orders.stream()
@@ -93,7 +106,8 @@ public class FanOrderService {
                         order,
                         albumMap.get(order.getAlbumId()),
                         activityMap.get(order.getActivityId()),
-                        now
+                        now,
+                        refundRequests.get(order.getId())
                 ))
                 .toList();
     }
@@ -174,7 +188,7 @@ public class FanOrderService {
                 .findById(savedOrder.getActivityId())
                 .orElse(null);
 
-        return toResponse(savedOrder, album, activity, now);
+        return toResponse(savedOrder, album, activity, now, null);
     }
 
     /**
@@ -203,7 +217,8 @@ public class FanOrderService {
             OrderEntity order,
             AlbumEntity album,
             ActivityEntity activity,
-            LocalDateTime now
+            LocalDateTime now,
+            RefundRequestResponse refundRequest
     ) {
         boolean paymentExpired = order.getStatus() == OrderStatus.PENDING_PAYMENT
                 && !now.isBefore(order.getPaymentDeadline());
@@ -215,16 +230,11 @@ public class FanOrderService {
                 ? null
                 : activity.getSaleStartTime();
 
-        LocalDateTime refundDeadline = activity == null
-                ? null
-                : activity.getSaleEndTime().minusMinutes(5);
+        LocalDateTime refundDeadline = RefundApplicationWindow.deadline(activity);
 
         boolean canRefund = order.getStatus() == OrderStatus.PAID
-                && activity != null
-                && activity.getStatus() == ActivityStatus.PUBLISHED
-                && saleStartTime != null
-                && !now.isBefore(saleStartTime)
-                && now.isBefore(refundDeadline);
+                && (refundRequest == null || !refundRequest.status().blocksNewRequest())
+                && RefundApplicationWindow.rejectionReason(activity, now) == null;
 
         return new OrderResponse(
                 order.getId(),
@@ -244,7 +254,8 @@ public class FanOrderService {
                 refundDeadline,
                 paymentExpired,
                 canPay,
-                canRefund
+                canRefund,
+                refundRequest
         );
     }
 }

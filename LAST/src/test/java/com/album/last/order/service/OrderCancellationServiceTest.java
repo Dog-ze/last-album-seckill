@@ -51,7 +51,7 @@ class OrderCancellationServiceTest {
         assertEquals(NOW, order.getClosedAt());
         assertNull(order.getPaidAt());
         verify(orders).save(order);
-        verify(fulfillment).fulfillAfterOrderCancelled(order, NOW);
+        verify(fulfillment).enqueueAfterCancelled(order);
         verify(fulfillment, never()).fulfillAfterOrderClosed(any(), any());
     }
 
@@ -119,7 +119,7 @@ class OrderCancellationServiceTest {
             service.cancelPendingOrder(user(1L), 10L);
         }
         assertEquals(OrderStatus.CLOSED, order.getStatus());
-        verify(fulfillment).fulfillAfterOrderCancelled(order, NOW);
+        verify(fulfillment).enqueueAfterCancelled(order);
     }
 
     @Test
@@ -134,7 +134,7 @@ class OrderCancellationServiceTest {
             assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
         }
         verify(orders, times(1)).save(order);
-        verify(fulfillment, times(1)).fulfillAfterOrderCancelled(order, NOW);
+        verify(fulfillment, times(1)).enqueueAfterCancelled(order);
     }
 
     @Test
@@ -152,11 +152,11 @@ class OrderCancellationServiceTest {
     }
 
     @Test
-    void downstreamFailureIsNotReportedAsSuccessfulCancellation() {
+    void taskRecordingFailureIsNotReportedAsSuccessfulCancellation() {
         OrderEntity order = order(OrderSource.SECKILL);
         when(orders.findByIdForUpdate(10L)).thenReturn(Optional.of(order));
-        IllegalStateException failure = new IllegalStateException("redis unavailable");
-        doThrow(failure).when(fulfillment).fulfillAfterOrderCancelled(order, NOW);
+        IllegalStateException failure = new IllegalStateException("task insert failed");
+        doThrow(failure).when(fulfillment).enqueueAfterCancelled(order);
         try (MockedStatic<LocalDateTime> clock = mockStatic(LocalDateTime.class, CALLS_REAL_METHODS)) {
             clock.when(LocalDateTime::now).thenReturn(NOW);
             assertSame(failure, assertThrows(IllegalStateException.class,

@@ -1,5 +1,7 @@
 package com.album.last.waitlist.controller;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.*;
 import com.album.last.activity.service.ActivityStockService;
 import com.album.last.order.*;
@@ -20,6 +22,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class AdminFollowupInspectionControllerTest {
+    @org.mockito.Spy SeckillRedisKeys redisKeys = new SeckillRedisKeys(false);
     @Mock OrderFollowupTaskRepository tasks;
     @Mock ActivityRepository activities;
     @Mock OrderRepository orders;

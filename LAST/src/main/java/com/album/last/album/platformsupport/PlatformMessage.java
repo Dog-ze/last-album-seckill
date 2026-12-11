@@ -8,6 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -21,6 +22,10 @@ import java.time.LocalDateTime;
         indexes = @Index(
                 name = "idx_platform_message_conversation",
                 columnList = "conversation_id, id"
+        ),
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_platform_message_sender_client",
+                columnNames = {"conversation_id", "sender_role", "sender_id", "client_message_id"}
         )
 )
 public class PlatformMessage {
@@ -41,6 +46,9 @@ public class PlatformMessage {
      */
     @Column(name = "sender_role", nullable = false, length = 20)
     private String senderRole;
+
+    @Column(name = "client_message_id", length = 32, updatable = false)
+    private String clientMessageId;
 
     @Column(name = "content", nullable = false, length = 1000)
     private String content;

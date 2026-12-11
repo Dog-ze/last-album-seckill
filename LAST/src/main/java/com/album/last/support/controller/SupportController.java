@@ -3,6 +3,10 @@ package com.album.last.support.controller;
 import com.album.last.auth.LoginUser;
 import com.album.last.common.ApiResponse;
 import com.album.last.support.service.SupportService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -14,12 +18,28 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/support")
 @AllArgsConstructor
 public class SupportController {
 
     private final SupportService supportService;
+
+    @PostMapping("/orders/unread-counts")
+    public ResponseEntity<ApiResponse<Map<Long, Long>>> getOrderUnreadCounts(
+            @AuthenticationPrincipal LoginUser loginUser,
+            @Valid @RequestBody OrderUnreadCountsRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                supportService.getUnreadCountsByOrder(loginUser, request.orderIds())));
+    }
+
+    public record OrderUnreadCountsRequest(
+            @NotNull @Size(max = 50) List<@NotNull @Positive Long> orderIds
+    ) {}
 
     /**
      * 粉丝针对自己的订单创建客服会话。

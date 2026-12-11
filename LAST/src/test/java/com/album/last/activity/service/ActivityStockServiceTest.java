@@ -1,5 +1,7 @@
 package com.album.last.activity.service;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -11,11 +13,17 @@ import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.verify;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.mockito.ArgumentMatchers;
+import java.util.List;
+
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ActivityStockServiceTest {
+    @org.mockito.Spy SeckillRedisKeys redisKeys = new SeckillRedisKeys(false);
 
     @Mock
     private StringRedisTemplate stringRedisTemplate;
@@ -28,15 +36,22 @@ class ActivityStockServiceTest {
 
     @Test
     void initializingStockClearsPreviousPurchasedUsers() {
-        when(stringRedisTemplate.opsForValue())
-                .thenReturn(valueOperations);
+        var keys = List.of("seckill:activity:stock:10", "seckill:activity:purchased-users:10");
+        when(stringRedisTemplate.execute(ArgumentMatchers.<RedisScript<Long>>any(), eq(keys), eq("50")))
+                .thenReturn(1L);
 
         activityStockService.initializeStock(10L, 50);
 
-        verify(valueOperations).set("seckill:activity:stock:10", "50");
-        verify(stringRedisTemplate).delete(
-                "seckill:activity:purchased-users:10"
-        );
+        org.mockito.Mockito.verify(stringRedisTemplate)
+                .execute(ArgumentMatchers.<RedisScript<Long>>any(), eq(keys), eq("50"));
+        verifyNoMoreInteractions(stringRedisTemplate);
+    }
+
+    @Test
+    void missingAcknowledgementFailsPublication() {
+        var error = assertThrows(ResponseStatusException.class,
+                () -> activityStockService.initializeStock(10L, 2));
+        assertEquals(503, error.getStatusCode().value());
     }
 
     @Test

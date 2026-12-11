@@ -24,10 +24,21 @@ public class DeferredClosePlanner {
         if (tasks.existsByTargetOrderIdAndRedisDoneFalse(task.getSourceOrderId())) return;
         var order = orders.findById(task.getSourceOrderId())
                 .orElseThrow(() -> new ReconciliationRequiredException("Closed source order missing"));
-        if (order.getStatus() != OrderStatus.CLOSED)
-            throw new ReconciliationRequiredException("Source order is not closed");
-        // Order closure was committed independently. This transaction only plans
-        // the next offer and updates the durable handoff task atomically.
-        fulfillment.fulfillAfterOrderClosed(order, LocalDateTime.now());
+        // Only timeout closures created pending planning tasks before causes were stored.
+        OrderFollowupCause cause = task.getPlanningCause() == null
+                ? OrderFollowupCause.PAYMENT_TIMEOUT : task.getPlanningCause();
+        OrderStatus expected = cause == OrderFollowupCause.REFUNDED
+                ? OrderStatus.REFUNDED : OrderStatus.CLOSED;
+        if (order.getStatus() != expected) {
+            throw new ReconciliationRequiredException("Order " + order.getId()
+                    + " has status " + order.getStatus() + " for follow-up " + cause);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        switch (cause) {
+            case PAYMENT_TIMEOUT -> fulfillment.fulfillAfterOrderClosed(order, now);
+            case USER_CANCELLED -> fulfillment.fulfillAfterOrderCancelled(order, now);
+            case REFUNDED -> fulfillment.fulfillAfterOrderRefunded(order, now);
+        }
     }
 }

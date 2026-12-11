@@ -1,0 +1,18 @@
+.support-handoff-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 4px 0;
+  color: #526078;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.support-handoff-divider::before,
+.support-handoff-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid #c9d3e2;
+}

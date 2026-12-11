@@ -61,24 +61,16 @@ public class FanActivityService {
         ActivityEntity activity = getPublishedActivity(activityId);
         LocalDateTime now = LocalDateTime.now();
 
-        String saleStatus;
-        Integer remainingStock;
-
-        if (now.isBefore(activity.getSaleStartTime())) {
-            saleStatus = "NOT_STARTED";
-            remainingStock = activity.getTotalStock();
-        } else if (!now.isBefore(activity.getSaleEndTime())) {
-            saleStatus = "ENDED";
-            remainingStock = activityStockService.getAvailableStock(activityId);
-        } else {
-            remainingStock = activityStockService.getAvailableStock(activityId);
-            saleStatus = remainingStock <= 0 ? "SOLD_OUT" : "ON_SALE";
+        Integer stock = null;
+        if (!now.isBefore(activity.getSaleStartTime())) {
+            stock = activityStockService.getStocksForDisplay(List.of(activityId)).get(activityId);
         }
+        var state = FanActivitySaleState.resolve(activity, now, stock);
 
         return new FanActivityStatusResponse(
                 activity.getId(),
-                saleStatus,
-                remainingStock,
+                state.status(),
+                state.remainingStock(),
                 activity.getSaleStartTime(),
                 activity.getSaleEndTime(),
                 now

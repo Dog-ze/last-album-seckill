@@ -48,6 +48,7 @@ const statusText = computed(() => ({
   NOT_STARTED: '即将开售',
   ON_SALE: '活动进行中',
   SOLD_OUT: '已售罄',
+  STOCK_UNAVAILABLE: '库存暂不可用',
   ENDED: '活动已结束',
 }[activityStatus.value?.saleStatus] || '加载中'))
 
@@ -86,6 +87,7 @@ const countdownText = computed(() => {
   if (!activity.value || !activityStatus.value) return '--:--:--'
   if (activityStatus.value.saleStatus === 'SOLD_OUT') return '库存已售罄'
   if (activityStatus.value.saleStatus === 'ENDED') return '活动已结束'
+  if (activityStatus.value.saleStatus === 'STOCK_UNAVAILABLE') return '库存暂不可用'
 
   const targetTime = activityStatus.value.saleStatus === 'NOT_STARTED'
     ? new Date(activity.value.saleStartTime).getTime()

@@ -2,7 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import AdminLayout from '../components/AdminLayout.vue'
 import request from '../api/request'
+import { createSupportSender } from '../../../shared/support-send.mjs'
 
+const supportSender = createSupportSender()
 const conversations = ref([])
 const conversationPage = ref(0)
 const conversationTotal = ref(0)
@@ -99,7 +101,12 @@ async function sendMessage() {
   const version = selectionVersion
   sending.value = true; messageError.value = ''
   try {
-    await request.post(`/platform-support/conversations/${conversation.id}/messages`, { content: text })
+    const attempt = supportSender.prepare(conversation.id, text)
+    await request.post(`/platform-support/conversations/${conversation.id}/messages`, {
+      content: attempt.content,
+      clientMessageId: attempt.clientMessageId,
+    })
+    supportSender.confirm(attempt)
     if (disposed || version !== selectionVersion) return
     if (content.value.trim() === text) content.value = ''
     if (activeMessageRequest) await activeMessageRequest
@@ -113,37 +120,359 @@ onBeforeUnmount(() => { disposed = true; selectionVersion += 1; window.clearInte
 </script>
 
 <template>
-  <AdminLayout><main class="content">
-    <div class="page-title"><div><h1>商家咨询</h1><p>查看并回复商家发送给平台的问题。</p></div></div>
-    <div class="support-layout"><section class="support-card conversation-card">
-      <div class="card-heading"><div><h2>商家会话</h2><p>共 {{ conversationTotal }} 个会话。</p></div><button class="secondary small-button" type="button" :disabled="loadingConversations" @click="loadConversations()">刷新</button></div>
-      <p v-if="conversationError" class="support-error" role="alert">{{ conversationError }}</p>
-      <div class="conversation-list"><div v-if="loadingConversations && !conversations.length" class="empty-state">正在加载会话…</div><div v-else-if="!conversations.length && !conversationError" class="empty-state">暂无商家会话。</div>
-        <button v-for="conversation in conversations" :key="conversation.id" class="conversation-item" :class="{ selected: selectedConversation?.id === conversation.id }" type="button" @click="selectConversation(conversation)"><span class="conversation-avatar">{{ String(conversation.merchantId).slice(-2) }}</span><span class="conversation-details"><strong>{{ conversation.merchantName || '未知商家' }}</strong><span>商家 #{{ conversation.merchantId }}</span><small>创建于 {{ formatTime(conversation.createdAt) }}</small></span><span v-if="conversation.unreadCount > 0" class="unread-badge" :aria-label="`${conversation.unreadCount} 条未读消息`">{{ conversation.unreadCount > 99 ? '99+' : conversation.unreadCount }}</span></button>
+  <AdminLayout>
+    <main class="content support-page">
+      <div class="page-title"><h1>商家咨询</h1></div>
+
+      <div class="support-layout">
+        <section class="support-card conversation-card" aria-labelledby="merchant-conversations-title">
+          <header class="card-heading">
+            <div class="conversation-heading">
+              <h2 id="merchant-conversations-title">商家会话</h2>
+              <span class="conversation-count">{{ conversationTotal }} 个</span>
+            </div>
+            <button class="support-button" type="button" :disabled="loadingConversations" @click="loadConversations()">
+              <span class="refresh-icon" aria-hidden="true">↻</span>
+              刷新
+            </button>
+          </header>
+
+          <p v-if="conversationError" class="support-error" role="alert">{{ conversationError }}</p>
+          <div class="conversation-list">
+            <p v-if="loadingConversations && !conversations.length" class="empty-state" role="status">正在加载会话…</p>
+            <p v-else-if="!conversations.length && !conversationError" class="empty-state">暂无商家会话。</p>
+            <button
+              v-for="conversation in conversations" :key="conversation.id" type="button"
+              class="conversation-item"
+              :class="{ selected: selectedConversation?.id === conversation.id }"
+              :aria-pressed="selectedConversation?.id === conversation.id"
+              @click="selectConversation(conversation)"
+            >
+              <span class="conversation-details">
+                <strong :title="conversation.merchantName || '未知商家'">{{ conversation.merchantName || '未知商家' }}</strong>
+                <small>商家 #{{ conversation.merchantId }}</small>
+                <small>创建于 {{ formatTime(conversation.createdAt) }}</small>
+              </span>
+              <span v-if="conversation.unreadCount > 0" class="unread-badge"
+                    :aria-label="`${conversation.unreadCount} 条未读消息`">
+                {{ conversation.unreadCount > 99 ? '99+' : conversation.unreadCount }}
+              </span>
+            </button>
+          </div>
+
+          <nav v-if="conversationTotalPages > 1" class="pagination" aria-label="商家会话分页">
+            <button class="support-button" type="button" :disabled="conversationPage === 0 || loadingConversations"
+                    @click="changeConversationPage(conversationPage - 1)">上一页</button>
+            <span>{{ conversationPage + 1 }} / {{ conversationTotalPages }}</span>
+            <button class="support-button" type="button"
+                    :disabled="conversationPage >= conversationTotalPages - 1 || loadingConversations"
+                    @click="changeConversationPage(conversationPage + 1)">下一页</button>
+          </nav>
+        </section>
+
+        <section class="support-card chat-card" aria-label="商家对话">
+          <div v-if="!selectedConversation" class="empty-chat">
+            <span class="empty-chat-icon" aria-hidden="true"><span></span></span>
+            <h2>选择一个商家会话</h2>
+            <p>点击左侧会话，查看消息并回复。</p>
+          </div>
+
+          <template v-else>
+            <header class="card-heading chat-heading">
+              <div class="chat-identity">
+                <h2>{{ selectedConversation.merchantName || '未知商家' }}</h2>
+                <p>商家 #{{ selectedConversation.merchantId }} · {{ messagePage === 0 ? '自动更新' : '历史消息' }}</p>
+              </div>
+              <button class="support-button" type="button" :disabled="loadingMessages || sending" @click="refreshMessages">
+                <span class="refresh-icon" aria-hidden="true">↻</span>
+                刷新消息
+              </button>
+            </header>
+
+            <p v-if="messageError" class="support-error" role="alert">{{ messageError }}</p>
+            <p v-if="readError" class="support-error" role="status">消息已显示，但未读状态暂时无法更新，稍后会重试。</p>
+
+            <div ref="messageList" class="message-list" aria-live="polite">
+              <p v-if="loadingMessages && !messages.length" class="empty-state">正在加载消息…</p>
+              <p v-else-if="!messages.length && !messageError" class="empty-state">暂无聊天消息。</p>
+              <article v-for="message in messages" :key="message.id" class="message-row"
+                       :class="{ 'message-row-mine': message.senderRole === 'ADMIN' }">
+                <div class="message-content">
+                  <div class="message-meta">
+                    <span>{{ message.senderRole === 'ADMIN' ? '我' : '商家' }}</span>
+                    <time>{{ formatTime(message.createdAt) }}</time>
+                  </div>
+                  <p class="message-bubble">{{ message.content }}</p>
+                </div>
+              </article>
+            </div>
+
+            <nav v-if="messageTotalPages > 1" class="pagination" aria-label="消息分页">
+              <button class="support-button" type="button"
+                      :disabled="messagePage >= messageTotalPages - 1 || loadingMessages || sending"
+                      @click="changeMessagePage(messagePage + 1)">更早消息</button>
+              <span>{{ messagePage + 1 }} / {{ messageTotalPages }}</span>
+              <button class="support-button" type="button" :disabled="messagePage === 0 || loadingMessages || sending"
+                      @click="changeMessagePage(messagePage - 1)">较新消息</button>
+            </nav>
+
+            <form class="message-form" @submit.prevent="sendMessage">
+              <label for="platform-support-message">回复商家</label>
+              <textarea id="platform-support-message" v-model="content" maxlength="1000"
+                        placeholder="请输入回复内容" :disabled="sending" />
+              <div class="message-form-footer">
+                <span>{{ content.length }} / 1000</span>
+                <button class="primary send-button" type="submit" :disabled="sending || loadingMessages || !content.trim()">
+                  {{ sending ? '发送中…' : '发送消息' }}
+                </button>
+              </div>
+            </form>
+          </template>
+        </section>
       </div>
-      <div v-if="conversationTotalPages > 1" class="pagination"><button class="secondary small-button" type="button" :disabled="conversationPage === 0 || loadingConversations" @click="changeConversationPage(conversationPage - 1)">上一页</button><span>{{ conversationPage + 1 }} / {{ conversationTotalPages }}</span><button class="secondary small-button" type="button" :disabled="conversationPage >= conversationTotalPages - 1 || loadingConversations" @click="changeConversationPage(conversationPage + 1)">下一页</button></div>
-    </section><section class="support-card chat-card">
-      <div v-if="!selectedConversation" class="empty-chat"><h2>选择一个商家会话</h2><p>点击左侧商家后，可以查看消息并回复。</p></div>
-      <template v-else><div class="card-heading"><div><h2>{{ selectedConversation.merchantName || '未知商家' }}</h2><p>商家 #{{ selectedConversation.merchantId }} · 新消息会自动显示</p></div><button class="secondary small-button" type="button" :disabled="loadingMessages || sending" @click="refreshMessages">刷新消息</button></div>
-        <p v-if="messageError" class="support-error" role="alert">{{ messageError }}</p><p v-if="readError" class="support-error" role="status">消息已显示，但未读状态暂时无法更新，稍后会重试。</p>
-        <div ref="messageList" class="message-list" aria-live="polite"><div v-if="loadingMessages && !messages.length" class="empty-state">正在加载消息…</div><div v-else-if="!messages.length && !messageError" class="empty-state">暂无聊天消息。</div><template v-else><article v-for="message in messages" :key="message.id" class="message-row" :class="{ 'message-row-mine': message.senderRole === 'ADMIN' }"><div class="message-content"><div class="message-meta"><span>{{ message.senderRole === 'ADMIN' ? '我' : '商家' }}</span><time>{{ formatTime(message.createdAt) }}</time></div><p class="message-bubble">{{ message.content }}</p></div></article></template></div>
-        <div v-if="messageTotalPages > 1" class="pagination"><button class="secondary small-button" type="button" :disabled="messagePage >= messageTotalPages - 1 || loadingMessages || sending" @click="changeMessagePage(messagePage + 1)">更早消息</button><span>{{ messagePage + 1 }} / {{ messageTotalPages }}</span><button class="secondary small-button" type="button" :disabled="messagePage === 0 || loadingMessages || sending" @click="changeMessagePage(messagePage - 1)">较新消息</button></div>
-        <form class="message-form" @submit.prevent="sendMessage"><label for="platform-support-message">回复商家</label><textarea id="platform-support-message" v-model="content" maxlength="1000" placeholder="请输入回复内容" :disabled="sending" /><div class="message-form-footer"><span>{{ content.length }} / 1000</span><button class="primary" type="submit" :disabled="sending || loadingMessages || !content.trim()">{{ sending ? '发送中…' : '发送消息' }}</button></div></form>
-      </template>
-    </section></div>
-  </main></AdminLayout>
+    </main>
+  </AdminLayout>
 </template>
 
 <style scoped>
-.support-layout { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); align-items: stretch; height: min(720px, max(540px, calc(100vh - 210px))); gap: 18px; }
-.support-card { min-width: 0; overflow: hidden; border: 1px solid #d9e0e9; border-radius: 14px; background: #fff; }.conversation-card, .chat-card { display: flex; flex-direction: column; min-height: 0; }
-.card-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 14px; min-height: 84px; padding: 16px 20px; border-bottom: 1px solid #e6e9ee; }.card-heading h2 { margin: 0; color: #26374d; font-size: 18px; }.card-heading p { margin: 7px 0 0; color: #788491; font-size: 13px; }.small-button { min-height: 36px; padding: 0 12px; font-size: 13px; }
-.support-error { flex-shrink: 0; margin: 10px 16px; padding: 10px 12px; border-radius: 8px; color: #a53d37; background: #fff0ef; font-size: 13px; }
-.conversation-list { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; }.conversation-item { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: inherit; text-align: left; cursor: pointer; }.conversation-item:hover { background: #f6f8fb; }.conversation-item.selected { border-color: #cbd4e2; background: #edf1f7; }
-.conversation-avatar { display: grid; width: 38px; height: 38px; flex: 0 0 38px; place-items: center; border-radius: 11px; color: #40516e; background: #e8edf5; font-size: 13px; font-weight: 800; }.conversation-details { display: grid; min-width: 0; flex: 1; gap: 5px; }.conversation-details strong { color: #26374d; font-size: 14px; }.conversation-details span, .conversation-details small { color: #788491; font-size: 12px; }.unread-badge { display: inline-flex; min-width: 22px; height: 22px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 999px; color: #fff; background: #e5665c; font-size: 11px; font-weight: 700; }
-.empty-state, .empty-chat { padding: 32px 16px; color: #788491; text-align: center; font-size: 14px; }.empty-chat { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; }.empty-chat h2 { margin: 0; color: #26374d; font-size: 18px; }.empty-chat p { margin-top: 10px; }
-.message-list { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; background: #f7f9fc; }.message-row { display: flex; justify-content: flex-start; margin-bottom: 18px; }.message-row-mine { justify-content: flex-end; }.message-content { max-width: min(80%, 520px); }.message-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; color: #84909e; font-size: 12px; }.message-row-mine .message-meta { justify-content: flex-end; }.message-bubble { margin: 0; padding: 11px 14px; border: 1px solid #e1e6ed; border-radius: 12px; color: #273443; background: #fff; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }.message-row-mine .message-bubble { border-color: #40516e; color: #fff; background: #40516e; }
-.pagination { display: flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 10px; padding: 10px; border-top: 1px solid #e6e9ee; color: #788491; font-size: 12px; }.pagination button:disabled { cursor: not-allowed; opacity: .5; }
-.message-form { flex-shrink: 0; padding: 16px 20px; border-top: 1px solid #e6e9ee; background: #fff; }.message-form label { display: block; margin-bottom: 8px; color: #394252; font-size: 13px; font-weight: 700; }.message-form textarea { box-sizing: border-box; width: 100%; height: 80px; padding: 10px 12px; border: 1px solid #dce1e8; border-radius: 9px; color: #1e2430; background: #fbfcfe; font: inherit; resize: none; }.message-form textarea:focus { outline: none; border-color: #e5665c; box-shadow: 0 0 0 3px rgba(229,102,92,.12); }.message-form-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }.message-form-footer span { color: #84909e; font-size: 12px; }.message-form-footer .primary { min-height: 40px; }
-@media (max-width: 760px) { .support-layout { grid-template-columns: 1fr; height: auto; }.conversation-card { min-height: 260px; max-height: 360px; }.chat-card { height: 620px; } }
+.support-page .page-title h1 { margin: 0; }
+.support-layout {
+  display: grid;
+  grid-template-columns: clamp(248px, 29%, 326px) minmax(0, 1fr);
+  height: clamp(490px, calc(100dvh - 196px), 740px);
+  gap: 16px;
+}
+.support-card {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #dce2ec;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgb(30 42 62 / 5%);
+}
+.card-heading {
+  display: flex;
+  min-height: 68px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #e6ebf2;
+}
+.card-heading h2 { margin: 0; color: #26374d; font-size: 16px; }
+.conversation-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.conversation-count {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #edf1f7;
+  color: #40516e;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.support-button {
+  display: inline-flex;
+  min-height: 36px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 0 11px;
+  border: 1px solid #d5deea;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #40516e;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.support-button:hover:not(:disabled) { border-color: #b8c7da; background: #edf2f8; }
+.support-button:disabled { cursor: default; opacity: .55; }
+.support-button:focus-visible,
+.conversation-item:focus-visible,
+.send-button:focus-visible { outline: 2px solid #40516e; outline-offset: -2px; }
+.refresh-icon { font-size: 17px; line-height: 1; }
+
+.conversation-list,
+.message-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #c6cfdd transparent;
+}
+.conversation-list { padding: 10px; }
+.conversation-item {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e6ebf2;
+  border-radius: 9px;
+  background: #fff;
+  color: inherit;
+  text-align: left;
+}
+.conversation-item + .conversation-item { margin-top: 7px; }
+.conversation-item:hover { border-color: #cbd7e7; background: #f7f9fc; }
+.conversation-item.selected {
+  border-color: #bac9df;
+  background: #edf2f9;
+  box-shadow: inset 3px 0 #40516e;
+}
+.conversation-details { display: grid; min-width: 0; gap: 4px; }
+.conversation-details strong {
+  overflow: hidden;
+  color: #26374d;
+  font-size: 14px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation-details small,
+.message-meta,
+.message-form-footer span { color: #5f6d82; font-size: 12px; }
+.unread-badge {
+  display: inline-flex;
+  min-width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #b74740;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.empty-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 12px;
+  padding: 24px;
+  border: 1px solid #e6ebf2;
+  border-radius: 10px;
+  background: #f8fafd;
+  text-align: center;
+}
+.empty-chat h2 { margin: 16px 0 6px; color: #26374d; font-size: 18px; }
+.empty-chat p,
+.empty-state { color: #56667d; font-size: 14px; }
+.empty-chat p { margin: 0; }
+.empty-state { margin: 0; padding: 28px 12px; text-align: center; }
+.empty-chat-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 13px;
+  background: #eaf0f8;
+  color: #40516e;
+}
+.empty-chat-icon > span { position: relative; width: 22px; height: 17px; border: 2px solid; border-radius: 5px; }
+.empty-chat-icon > span::after {
+  position: absolute;
+  bottom: -4px;
+  left: 3px;
+  width: 5px;
+  height: 5px;
+  border-width: 0 0 2px 2px;
+  border-style: solid;
+  background: #eaf0f8;
+  content: '';
+  transform: skewY(-32deg);
+}
+
+.chat-heading { padding-inline: 20px; }
+.chat-identity { min-width: 0; }
+.chat-identity h2 { overflow-wrap: anywhere; }
+.chat-identity p { margin: 5px 0 0; color: #5f6d82; font-size: 12px; }
+.message-list { padding: 18px 20px; background: #f7f9fc; }
+.message-row { display: flex; margin-bottom: 16px; }
+.message-row:last-child { margin-bottom: 0; }
+.message-row-mine { justify-content: flex-end; }
+.message-content { max-width: min(86%, 540px); }
+.message-meta { display: flex; flex-wrap: wrap; gap: 6px 9px; margin-bottom: 5px; }
+.message-row-mine .message-meta { justify-content: flex-end; }
+.message-bubble {
+  margin: 0;
+  padding: 10px 13px;
+  border: 1px solid #e0e6ef;
+  border-radius: 4px 12px 12px;
+  background: #fff;
+  color: #273443;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.message-row-mine .message-bubble {
+  border-color: #40516e;
+  border-radius: 12px 4px 12px 12px;
+  background: #40516e;
+  color: #fff;
+}
+.support-error {
+  flex-shrink: 0;
+  margin: 8px 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #fff0ef;
+  color: #a33a35;
+  font-size: 13px;
+}
+.pagination,
+.message-form-footer { display: flex; align-items: center; gap: 10px; }
+.pagination {
+  flex-shrink: 0;
+  justify-content: center;
+  padding: 9px 10px;
+  border-top: 1px solid #e6ebf2;
+  color: #5f6d82;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pagination .support-button { min-height: 32px; }
+.message-form {
+  flex-shrink: 0;
+  padding: 12px 20px 14px;
+  border-top: 1px solid #e6ebf2;
+  background: #fff;
+}
+.message-form label { display: block; margin-bottom: 7px; color: #36465c; font-size: 13px; font-weight: 700; }
+.message-form textarea {
+  display: block;
+  width: 100%;
+  height: 72px;
+  padding: 10px 12px;
+  border: 1px solid #d7dfec;
+  border-radius: 8px;
+  background: #f9fbfd;
+  color: inherit;
+  font-size: 14px;
+  resize: none;
+}
+.message-form textarea:focus {
+  outline: 2px solid #40516e;
+  outline-offset: -2px;
+  background: #fff;
+}
+.message-form-footer { justify-content: space-between; margin-top: 9px; }
+.send-button { min-height: 38px; border-radius: 8px; font-size: 13px; }
+
+@media (max-width: 760px) {
+  .support-layout { grid-template-columns: 1fr; height: auto; }
+  .conversation-card { height: 290px; }
+  .chat-card { height: 560px; }
+}
 </style>

@@ -3,6 +3,20 @@ import test from 'node:test'
 
 import { getActivityAction } from '../src/utils/activity-action.js'
 
+test('unavailable stock blocks new actions while an existing offer remains accessible', () => {
+  assert.deepEqual(getActivityAction({ saleStatus: 'STOCK_UNAVAILABLE' }), {
+    type: null,
+    enabled: false,
+    text: '库存暂不可用',
+  })
+  assert.equal(getActivityAction({
+    saleStatus: 'STOCK_UNAVAILABLE',
+    waitlistStatus: 'OFFERED',
+  }).type, 'ORDERS')
+  assert.equal(getActivityAction({ saleStatus: 'SOLD_OUT' }).type, 'WAITLIST')
+  assert.equal(getActivityAction({ saleStatus: 'ON_SALE' }).type, 'SECKILL')
+})
+
 test('sold-out activity enables joining the waitlist exactly until it is joined', () => {
   assert.deepEqual(getActivityAction({ saleStatus: 'SOLD_OUT' }), {
     type: 'WAITLIST',

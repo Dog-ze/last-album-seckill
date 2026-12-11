@@ -3,7 +3,8 @@ package com.album.last.order.controller;
 import com.album.last.auth.LoginUser;
 import com.album.last.common.ApiResponse;
 import com.album.last.order.dto.OrderRefundRequest;
-import com.album.last.order.service.OrderRefundService;
+import com.album.last.order.refund.RefundRequestResponse;
+import com.album.last.order.service.RefundRequestService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -19,16 +20,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class OrderRefundController {
 
-    private final OrderRefundService orderRefundService;
+    private final RefundRequestService refundRequestService;
 
-    @PostMapping("/{orderId}/refund")
-    public ResponseEntity<ApiResponse<Void>> refund(
+    @PostMapping({"/{orderId}/refund-requests", "/{orderId}/refund"})
+    public ResponseEntity<ApiResponse<RefundRequestResponse>> submitRefundRequest(
             @AuthenticationPrincipal LoginUser loginUser,
             @PathVariable Long orderId,
             @Valid @RequestBody OrderRefundRequest request
     ) {
-        orderRefundService.refundPaidOrder(loginUser, orderId, request.getReason());
-
-        return ResponseEntity.ok(ApiResponse.success("退款成功", null));
+        RefundRequestResponse response = refundRequestService.submit(loginUser, orderId, request.getReason());
+        return ResponseEntity.ok(ApiResponse.success("退款申请已受理", response));
     }
 }

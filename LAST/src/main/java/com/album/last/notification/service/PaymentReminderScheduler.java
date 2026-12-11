@@ -17,18 +17,27 @@ public class PaymentReminderScheduler {
     private final OrderRepository orders;
     private final PaymentReminderService reminder;
 
-    /**
-     * 每隔 30 秒看看有没有待付款订单快到截止时间了。
-     *
-     * 1. 发送付款提醒通知。
-     * 2. 更新订单的 paymentReminderSentAt 字段，避免重复发送。
-     */
     @Scheduled(fixedDelay = 30_000)
     public void sendReminders() {
-        LocalDateTime now = LocalDateTime.now();
-        for (Long id : orders.findPaymentReminderIds(OrderStatus.PENDING_PAYMENT, now, now.plusMinutes(5), PageRequest.of(0, 100))) {
-            try { reminder.remind(id); }
-            catch (RuntimeException e) { log.warn("订单 {} 付款提醒失败，等待下次扫描", id, e); }
+        LocalDateTime start = LocalDateTime.now();
+        LocalDateTime end = start.plusMinutes(5);
+        LocalDateTime afterDeadline = start;
+        long afterId = 0;
+        var page = PageRequest.of(0, 100);
+        while (true) {
+            var batch = orders.findPaymentReminderBatch(OrderStatus.PENDING_PAYMENT,
+                    start, end, afterDeadline, afterId, page);
+            for (var row : batch) {
+                try {
+                    reminder.remind(row.getId());
+                } catch (RuntimeException failure) {
+                    log.warn("Payment reminder failed for order {}", row.getId(), failure);
+                }
+            }
+            if (batch.size() < page.getPageSize()) return;
+            var last = batch.get(batch.size() - 1);
+            afterDeadline = last.getPaymentDeadline();
+            afterId = last.getId();
         }
     }
 }

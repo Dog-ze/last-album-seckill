@@ -1,4 +1,6 @@
-export function createNotificationSocket({ WebSocketImpl, location, schedule, cancelSchedule, onUpdate, onNotice }) {
+export function createNotificationSocket({
+  WebSocketImpl, location, schedule, cancelSchedule, onUpdate, onNotice, onPlatformReply = () => {},
+}) {
   let socket = null
   let timer = null
   let generation = 0
@@ -21,6 +23,11 @@ export function createNotificationSocket({ WebSocketImpl, location, schedule, ca
     connection.onopen = () => { if (current === generation) connection.send(token) }
     connection.onmessage = (event) => {
       if (current !== generation) return
+      const reply = /^PLATFORM_REPLY:([1-9]\d*)$/.exec(event.data)
+      if (reply) {
+        onPlatformReply(reply[1])
+        return
+      }
       if (event.data === 'READY' || event.data === 'NOTIFICATION') {
         if (event.data === 'NOTIFICATION') onNotice()
         onUpdate()

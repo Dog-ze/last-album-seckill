@@ -1,5 +1,7 @@
 package com.album.last.order.followup;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.service.ActivityStockService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -10,6 +12,7 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class OrderFollowupRedis {
+    private final SeckillRedisKeys redisKeys;
     private final StringRedisTemplate redis;
     private final ActivityStockService stock;
 
@@ -79,7 +82,7 @@ public class OrderFollowupRedis {
         Long result = redis.execute(SCRIPT, List.of(
                         stock.getStockKey(task.getActivityId()),
                         stock.getPurchasedUsersKey(task.getActivityId()),
-                        "seckill:followup:done:" + task.getSourceOrderId()),
+                        redisKeys.followup(task.getActivityId(), task.getSourceOrderId())),
                 String.valueOf(task.getFromUserId()),
                 task.getToUserId() == null ? "" : String.valueOf(task.getToUserId()));
         if (result == null || (result != 1L && result != 2L)) {

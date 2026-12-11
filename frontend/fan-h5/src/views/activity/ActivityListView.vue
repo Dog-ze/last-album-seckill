@@ -7,7 +7,13 @@ const keyword = ref('')
 const state = reactive({ items: [], loading: false, loadingMore: false, error: '', page: 0, totalPages: 0, total: 0, keyword: '' })
 const list = createActivityList(state, getActivityList)
 const hasMore = computed(() => state.page + 1 < state.totalPages)
-const labels = { NOT_STARTED: '即将开售', ON_SALE: '进行中', SOLD_OUT: '已售罄' }
+const labels = {
+  NOT_STARTED: '即将开售',
+  ON_SALE: '进行中',
+  SOLD_OUT: '已售罄',
+  STOCK_UNAVAILABLE: '库存暂不可用',
+  ENDED: '活动已结束',
+}
 function search() { list.search(keyword.value) }
 function clearSearch() { keyword.value = ''; search() }
 function formatDate(value) { return value ? String(value).replace('T', ' ').slice(0, 16) : '--' }

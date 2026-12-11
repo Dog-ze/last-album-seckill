@@ -4,12 +4,15 @@ import { useRouter } from 'vue-router'
 import { getCurrentUser, logout } from '../../api/auth'
 import { getUnreadNotificationCount } from '../../api/notification'
 import { getSupportUnreadCount } from '../../api/support'
+import { getPlatformUnreadCount } from '../../api/platform-support'
 import { useUserStore } from '../../stores/user'
 
 const router = useRouter()
 const userStore = useUserStore()
 const errorMessage = ref('')
 const unreadCount = ref(null)
+const platformUnreadCount = ref(0)
+let platformUnreadRequest = 0
 let unreadRequest = 0
 let unreadTimer = null
 let disposed = false
@@ -19,27 +22,56 @@ async function refreshUnread() {
   catch { if (current === unreadRequest) unreadCount.value = null }
 }
 
+async function refreshPlatformUnread() {
+  if (disposed) return
+  const version = ++platformUnreadRequest
+  try {
+    const { data } = await getPlatformUnreadCount()
+    if (!disposed && version === platformUnreadRequest) {
+      platformUnreadCount.value = data.unreadCount
+    }
+  } catch {
+    // Keep the previous count until the next refresh.
+  }
+}
+
+function refreshAllUnread() {
+  return Promise.all([refreshUnread(), refreshPlatformUnread()])
+}
+
 onMounted(async () => {
   try {
     const result = await getCurrentUser()
-    userStore.setUser(result.data)
+    if (disposed || !userStore.setUser(result.data)) return
   } catch (error) {
-    errorMessage.value = '登录状态已失效，请重新登录'
-    userStore.clearLogin()
-    router.replace('/login')
+    if (disposed || !userStore.ensureCurrentSession()) return
+    errorMessage.value = error.message || '账号信息加载失败，请刷新重试。'
     return
   }
-  await refreshUnread()
-  if (!disposed) unreadTimer = window.setInterval(() => { if (!document.hidden) refreshUnread() }, 5000)
+  await refreshAllUnread()
+  if (!disposed) unreadTimer = window.setInterval(() => { if (!document.hidden) refreshAllUnread() }, 5000)
 })
-window.addEventListener('fan-notifications-changed', refreshUnread)
-onBeforeUnmount(() => { disposed = true; unreadRequest += 1; window.clearInterval(unreadTimer); window.removeEventListener('fan-notifications-changed', refreshUnread) })
+window.addEventListener('fan-notifications-changed', refreshAllUnread)
+window.addEventListener('fan-platform-unread-changed', refreshPlatformUnread)
+onBeforeUnmount(() => {
+  disposed = true
+  unreadRequest += 1
+  platformUnreadRequest += 1
+  window.clearInterval(unreadTimer)
+  window.removeEventListener('fan-notifications-changed', refreshAllUnread)
+  window.removeEventListener('fan-platform-unread-changed', refreshPlatformUnread)
+})
 
 async function handleLogout() {
-  try { await logout() } finally {
-    userStore.clearLogin()
-    router.replace('/login')
+  try {
+    await logout()
+  } catch (error) {
+    if (!disposed && userStore.ensureCurrentSession()) {
+      errorMessage.value = error.message || '退出失败，请重试。'
+    }
+    return
   }
+  if (!disposed && userStore.clearLogin()) await router.replace('/login')
 }
 </script>
 
@@ -80,6 +112,18 @@ async function handleLogout() {
             </RouterLink>
           </div>
           <RouterLink class="notification-entry" to="/notifications"><span class="notification-icon">信</span><span class="notification-text"><strong>消息通知</strong><small>{{ unreadCount === null ? '查看消息' : unreadCount > 0 ? `${unreadCount} 条未读消息` : '暂无未读消息' }}</small></span><span v-if="unreadCount > 0" class="notification-count">{{ unreadCount > 99 ? '99+' : unreadCount }}</span><span class="notification-arrow">›</span></RouterLink>
+          <RouterLink class="notification-entry" to="/platform-support">
+            <span class="notification-icon">询</span>
+            <span class="notification-text">
+              <strong>联系平台</strong>
+              <small>发起咨询或查看历史会话</small>
+            </span>
+            <span v-if="platformUnreadCount > 0" class="notification-count"
+                  :aria-label="`${platformUnreadCount} 条未读平台回复`">
+              {{ platformUnreadCount > 99 ? '99+' : platformUnreadCount }}
+            </span>
+            <span v-else class="notification-arrow" aria-hidden="true">›</span>
+          </RouterLink>
         </section>
 
         <RouterLink class="primary-button activity-entry-button" to="/activity">查看活动</RouterLink>

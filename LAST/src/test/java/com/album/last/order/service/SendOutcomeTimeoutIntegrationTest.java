@@ -1,5 +1,7 @@
 package com.album.last.order.service;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.*;
 import com.album.last.activity.service.ActivityStockService;
 import com.album.last.auth.LoginUser;
@@ -11,18 +13,15 @@ import com.album.last.order.seckill.message.SeckillMessage;
 import com.album.last.user.UserRole;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import java.math.BigDecimal;
-import java.net.ServerSocket;
-import java.nio.file.*;
 import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,30 +29,10 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /** Real H2 transactions and private Redis; only delivery and eligibility are simulated. */
+@Import(TestRedisConfiguration.class)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:send_outcome;MODE=MySQL;DB_CLOSE_DELAY=-1")
-@EnabledIfSystemProperty(named="last.test.redisExecutable", matches=".+")
 class SendOutcomeTimeoutIntegrationTest {
-    static Process server;
-    @DynamicPropertySource static void isolatedRedis(DynamicPropertyRegistry properties) throws Exception {
-        int port;
-        try (var socket = new ServerSocket(0)) { port = socket.getLocalPort(); }
-        Path dir = Files.createTempDirectory(Path.of("target"), "send-outcome-redis-").toAbsolutePath();
-        Path config = dir.resolve("redis.conf");
-        Files.writeString(config, "bind 127.0.0.1\nport " + port + "\nsave \"\"\nappendonly no\ndir \"" + dir.toString().replace('\\','/') + "\"\n");
-        server = new ProcessBuilder(System.getProperty("last.test.redisExecutable"),config.toString())
-                .directory(dir.toFile()).redirectErrorStream(true).redirectOutput(dir.resolve("server.log").toFile()).start();
-        boolean ready = false;
-        for (int i=0;i<50 && server.isAlive();i++) {
-            try (var socket = new java.net.Socket("127.0.0.1", port)) { ready=true; break; }
-            catch (java.io.IOException e) { Thread.sleep(100); }
-        }
-        if (!ready) { server.destroyForcibly(); throw new IllegalStateException("Private Redis failed to start"); }
-        properties.add("spring.data.redis.host", () -> "127.0.0.1");
-        properties.add("spring.data.redis.port", () -> port);
-    }
-    @AfterAll static void stopRedis() throws Exception {
-        if(server!=null) { server.destroy(); if(!server.waitFor(5,java.util.concurrent.TimeUnit.SECONDS)) server.destroyForcibly(); }
-    }
     @MockitoBean RabbitTemplate rabbit;
     @MockitoBean SeckillEligibilityService eligibility;
     @Autowired SeckillService submit;
@@ -127,7 +106,7 @@ class SendOutcomeTimeoutIntegrationTest {
                 activity.setSaleStartTime(LocalDateTime.now().minusHours(1)); activity.setSaleEndTime(LocalDateTime.now().plusHours(1));
                 Long id=activities.saveAndFlush(activity).getId();
                 stock.initializeStock(id,20);
-                var reservations=new SeckillRedisService(redis,stock);
+                var reservations=new SeckillRedisService(new SeckillRedisKeys(false), redis,stock);
                 var message=new SeckillMessage("race-"+java.util.UUID.randomUUID().toString().replace("-",""),id,22L);
                 var request=new SeckillRequestEntity(); request.setRequestId(message.requestId());
                 request.setActivityId(id); request.setUserId(22L); request.setStatus(SeckillRequestStatus.PROCESSING);
@@ -159,6 +138,51 @@ class SendOutcomeTimeoutIntegrationTest {
         } finally { executor.shutdownNow(); }
     }
 
+    @Test
+    void confirmedReservationWithMissingMarkerIsPersistedForReview() {
+        var activity = new ActivityEntity();
+        activity.setMerchantId(1L);
+        activity.setAlbumId(1L);
+        activity.setName("missing reservation marker");
+        activity.setPrice(BigDecimal.ONE);
+        activity.setTotalStock(1);
+        activity.setAvailableStock(1);
+        activity.setPurchaseLimit(1);
+        activity.setPaymentTimeoutMinutes(15);
+        activity.setStatus(ActivityStatus.PUBLISHED);
+        activity.setSaleStartTime(LocalDateTime.now().minusHours(1));
+        activity.setSaleEndTime(LocalDateTime.now().plusHours(1));
+        Long activityId = activities.saveAndFlush(activity).getId();
+        stock.initializeStock(activityId, 1);
+
+        var message = new SeckillMessage(java.util.UUID.randomUUID().toString(), activityId, 22L);
+        var request = new SeckillRequestEntity();
+        request.setRequestId(message.requestId());
+        request.setActivityId(activityId);
+        request.setUserId(message.userId());
+        request.setStatus(SeckillRequestStatus.PROCESSING);
+        request.setReservationTracked(true);
+        request.setReservationConfirmed(false);
+        requests.saveAndFlush(request);
+
+        var reservations = new SeckillRedisService(new SeckillRedisKeys(false), redis, stock);
+        assertEquals(SeckillRedisResult.SUCCESS,
+                reservations.trySeckill(message.requestId(), activityId, message.userId()));
+        assertEquals(1, requests.confirmReservation(message.requestId(),
+                SeckillRequestStatus.PROCESSING, LocalDateTime.now()));
+        assertTrue(redis.delete("seckill:reservation:" + message.requestId()));
+
+        assertThrows(ReconciliationRequiredException.class,
+                () -> failures.markFailedAndRollback(message, "order delivery failed"));
+        var saved = requests.findByRequestId(message.requestId()).orElseThrow();
+        assertEquals(SeckillRequestStatus.COMPENSATING, saved.getStatus());
+        assertTrue(saved.getReviewRequired());
+        assertTrue(saved.getRecoveryError().contains("预扣标记缺失"));
+        assertEquals(0, stock.getAvailableStock(activityId));
+        assertTrue(redis.opsForSet().isMember(stock.getPurchasedUsersKey(activityId), "22"));
+        assertFalse(redis.hasKey("seckill:request-rollback:" + message.requestId()));
+    }
+
     void expireAndProcess(Long id) {
         var order=orders.findById(id).orElseThrow(); order.setPaymentDeadline(LocalDateTime.now().minusSeconds(1));
         orders.saveAndFlush(order);
@@ -183,7 +207,7 @@ class SendOutcomeTimeoutIntegrationTest {
         request.setActivityId(id); request.setUserId(22L); request.setStatus(SeckillRequestStatus.PROCESSING);
         request.setReservationTracked(true); request.setReservationConfirmed(false);
         requests.saveAndFlush(request);
-        var reservations=new SeckillRedisService(redis,stock);
+        var reservations=new SeckillRedisService(new SeckillRedisKeys(false), redis,stock);
         if(reserved) reservations.trySeckill(request.getRequestId(),id,22L);
         // Simulate a restarted worker: no in-memory submission state is used.
         failures.processExpiredRequest(request.getRequestId(),LocalDateTime.now().plusSeconds(1));

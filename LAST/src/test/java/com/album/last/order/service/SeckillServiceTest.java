@@ -73,6 +73,20 @@ class SeckillServiceTest {
         ordered.verify(requests).confirmReservation(anyString(),eq(SeckillRequestStatus.PROCESSING),any());
         ordered.verify(rabbit).convertAndSend(anyString(),anyString(),anyString());
     }
+    @Test void soldOutPrecheckSkipsAllRequestWritesAndPublish() {
+        var service = service();
+        when(redis.isDefinitelySoldOut(10L, 1L)).thenReturn(true);
+
+        var response = service.seckill(user, 10L);
+
+        assertEquals(SeckillRedisResult.SOLD_OUT, response.getResult());
+        assertNull(response.getRequestId());
+        var ordered = inOrder(eligibility, redis);
+        ordered.verify(eligibility).check(user, 10L);
+        ordered.verify(redis).isDefinitelySoldOut(10L, 1L);
+        verifyNoMoreInteractions(redis);
+        verifyNoInteractions(requests, rabbit, failures);
+    }
     @Test void insufficientStockFencesThePersistedRequestWithoutSending() {
         var service=service();
         when(redis.trySeckill(anyString(),eq(10L),eq(1L))).thenReturn(SeckillRedisResult.SOLD_OUT);
@@ -96,11 +110,12 @@ class SeckillServiceTest {
         verify(requests).rejectUnreserved(anyString(),eq(SeckillRequestStatus.PROCESSING),eq(SeckillRequestStatus.FAILED),anyString(),any());
         verifyNoInteractions(failures,rabbit);
     }
-    @Test void unknownDatabaseCommitNeverTouchesRedis() {
+    @Test void unknownDatabaseCommitNeverAttemptsRedisReservation() {
         var service=service();
         when(requests.saveAndFlush(any())).thenThrow(new IllegalStateException("commit response lost"));
         assertThrows(IllegalStateException.class,()->service.seckill(user,10L));
-        verifyNoInteractions(redis,rabbit,failures);
+        verify(redis, never()).trySeckill(anyString(), anyLong(), anyLong());
+        verifyNoInteractions(rabbit, failures);
     }
     @Test void lostReservationResponseStillStartsFencedCompensation() {
         var service=service();

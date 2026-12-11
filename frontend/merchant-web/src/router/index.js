@@ -8,6 +8,7 @@ import DashboardView from '../views/DashboardView.vue'
 import AlbumManagementView from '../views/AlbumManagementView.vue'
 import ActivityManagementView from '../views/ActivityManagementView.vue'
 import WaitlistManagementView from '../views/WaitlistManagementView.vue'
+import RefundManagementView from '../views/RefundManagementView.vue'
 import SupportManagementView from '../views/SupportManagementView.vue'
 import PlatformSupportView from '../views/PlatformSupportView.vue'
 
@@ -23,6 +24,7 @@ const router = createRouter({
     { path: '/albums', component: AlbumManagementView, meta: { requiresMerchant: true } },
     { path: '/activities', component: ActivityManagementView, meta: { requiresMerchant: true } },
     { path: '/waitlist', component: WaitlistManagementView, meta: { requiresMerchant: true } },
+    { path: '/refund-requests', component: RefundManagementView, meta: { requiresMerchant: true } },
     { path: '/support', component: SupportManagementView, meta: { requiresMerchant: true } },
     { path: '/platform-support', component: PlatformSupportView, meta: { requiresMerchant: true } },
   ],

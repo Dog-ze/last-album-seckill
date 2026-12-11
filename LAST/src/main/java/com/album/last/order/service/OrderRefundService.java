@@ -2,7 +2,6 @@ package com.album.last.order.service;
 
 import com.album.last.activity.ActivityEntity;
 import com.album.last.activity.ActivityRepository;
-import com.album.last.activity.ActivityStatus;
 import com.album.last.auth.LoginUser;
 import com.album.last.order.OrderEntity;
 import com.album.last.order.OrderRepository;
@@ -15,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -70,36 +70,35 @@ public class OrderRefundService {
                 ));
 
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime refundDeadline = activity.getSaleEndTime().minusMinutes(5);
-
-        if (activity.getStatus() != ActivityStatus.PUBLISHED) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "活动当前不允许退款"
-            );
+        String rejectionReason = RefundApplicationWindow.rejectionReason(activity, now);
+        if (rejectionReason != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, rejectionReason);
         }
 
-        if (now.isBefore(activity.getSaleStartTime())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "活动尚未开始，暂不能退款"
-            );
+        persistRefund(order, normalizedRefundReason, now);
+    }
+
+    /** 审核事务已锁定订单与申请。受理时已校验退款窗口。 */
+    LocalDateTime executeApprovedRefund(OrderEntity order, String refundReason) {
+        if (order.getStatus() != OrderStatus.PAID) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "只有已付款订单可以退款");
         }
 
-        if (!now.isBefore(refundDeadline)) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "活动结束前 5 分钟内不能退款"
-            );
-        }
+        activityRepository.findByIdForUpdate(order.getActivityId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "活动不存在"));
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
+        persistRefund(order, refundReason, now);
+        return now;
+    }
 
+    private void persistRefund(OrderEntity order, String refundReason, LocalDateTime now) {
         order.setStatus(OrderStatus.REFUNDED);
         order.setRefundedAt(now);
-        order.setRefundReason(normalizedRefundReason);
+        order.setRefundReason(refundReason);
 
         orderRepository.save(order);
 
-        // 有候补时递补；没有候补时，由后续任务恢复 Redis 库存。
-        waitlistFulfillmentService.fulfillAfterOrderRefunded(order, now);
+        // 退款结果和待处理任务在同一事务内提交。
+        waitlistFulfillmentService.enqueueAfterRefunded(order);
     }
 }

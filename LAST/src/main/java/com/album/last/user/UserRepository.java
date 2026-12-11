@@ -7,6 +7,8 @@ import java.time.LocalDateTime;
 
 public interface UserRepository extends JpaRepository<UserEntity, Long> {
 
+    java.util.List<UserEntity> findByRoleAndEnabledTrue(UserRole role);
+
     long countByRoleAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(UserRole role, LocalDateTime start, LocalDateTime end);
 
     /**

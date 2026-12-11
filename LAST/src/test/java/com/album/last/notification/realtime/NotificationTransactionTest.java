@@ -21,6 +21,7 @@ import static org.mockito.Mockito.*;
 class NotificationTransactionTest {
     @Configuration @EnableTransactionManagement
     static class Config {
+        @Bean NotificationDelivery delivery(NotificationSocket socket) { return new NotificationDelivery(socket, Optional.empty()); }
         @Bean TokenService tokens() { return mock(TokenService.class); }
         @Bean NotificationSocket socket(TokenService tokens) { return new NotificationSocket(tokens); }
     }
@@ -42,7 +43,7 @@ class NotificationTransactionTest {
             clearInvocations(session);
             TransactionTemplate transaction = new TransactionTemplate(new FakeTransactionManager());
             transaction.executeWithoutResult(status -> {
-                context.publishEvent(new NotificationCreated(1L));
+                context.publishEvent(new NotificationCreated(1L, 38L));
                 assertDoesNotThrow(() -> verify(session, never()).sendMessage(any()));
                 status.setRollbackOnly();
             });
@@ -52,6 +53,12 @@ class NotificationTransactionTest {
                 assertDoesNotThrow(() -> verify(session, never()).sendMessage(any()));
             });
             verify(session).sendMessage(argThat(message -> "NOTIFICATION".equals(message.getPayload())));
+            clearInvocations(session);
+            transaction.executeWithoutResult(status -> {
+                context.publishEvent(new NotificationCreated(1L, 38L));
+                assertDoesNotThrow(() -> verify(session, never()).sendMessage(any()));
+            });
+            verify(session).sendMessage(argThat(message -> "PLATFORM_REPLY:38".equals(message.getPayload())));
         }
     }
 }

@@ -7,6 +7,7 @@ function setup() {
   const pending = new Map()
   let updates = 0
   let notices = 0
+  const replies = []
   let timerId = 0
   class Socket {
     constructor(url) { this.url = url; this.sent = []; sockets.push(this) }
@@ -20,8 +21,9 @@ function setup() {
     cancelSchedule: id => pending.delete(id),
     onUpdate: () => updates++,
     onNotice: () => notices++,
+    onPlatformReply: id => replies.push(id),
   })
-  return { client, sockets, pending, counts: () => ({ updates, notices }) }
+  return { client, sockets, pending, replies, counts: () => ({ updates, notices }) }
 }
 
 test('authenticates and refreshes on connect and notification', () => {
@@ -45,4 +47,16 @@ test('reconnects on interruption, refreshes after ready and stops on logout', ()
 test('does not reconnect after authentication rejection', () => {
   const x = setup(); x.client.connect('bad'); x.sockets[0].onclose({ code: 1008 })
   assert.equal(x.pending.size, 0)
+})
+
+test('a platform reply delivers its conversation id without a general notice', () => {
+  const x = setup()
+  x.client.connect('first')
+  const first = x.sockets[0]
+  first.onmessage({ data: 'PLATFORM_REPLY:38' })
+  first.onmessage({ data: 'PLATFORM_REPLY:invalid' })
+  x.client.connect('second')
+  first.onmessage({ data: 'PLATFORM_REPLY:40' })
+  assert.deepEqual(x.replies, ['38'])
+  assert.deepEqual(x.counts(), { updates: 0, notices: 0 })
 })

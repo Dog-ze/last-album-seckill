@@ -7,6 +7,9 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
+
 public interface SupportMessageRepository
         extends JpaRepository<SupportMessage, Long> {
 
@@ -40,6 +43,23 @@ public interface SupportMessageRepository
     long countUnreadForFan(
             @Param("fanId") Long fanId
     );
+
+    interface OrderUnreadCount {
+        Long getOrderId();
+        Long getUnreadCount();
+    }
+
+    @Query("""
+            select c.orderId as orderId, count(m.id) as unreadCount
+            from SupportMessage m, SupportConversation c, OrderEntity o
+            where m.conversationId = c.id
+              and o.id = c.orderId and o.userId = :fanId and c.fanId = :fanId
+              and c.orderId in :orderIds
+              and m.senderRole = 'MERCHANT' and m.read = false
+            group by c.orderId
+            """)
+    List<OrderUnreadCount> countUnreadByOrderIds(@Param("fanId") Long fanId,
+            @Param("orderIds") Collection<Long> orderIds);
 
     /** 粉丝的商家消息，按最新消息排序。 */
     @Query(value = """

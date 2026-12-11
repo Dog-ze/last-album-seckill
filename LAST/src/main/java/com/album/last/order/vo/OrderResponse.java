@@ -1,6 +1,7 @@
 package com.album.last.order.vo;
 
 import com.album.last.order.OrderStatus;
+import com.album.last.order.refund.RefundRequestResponse;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
@@ -55,7 +56,9 @@ public class OrderResponse {
     private boolean canPay;
 
     /**
-     * true 代表当前已付款订单仍处于退款窗口内。
+     * true 代表订单已付款、处于退款窗口内且没有有效退款申请。
      */
     private boolean canRefund;
+
+    private RefundRequestResponse refundRequest;
 }

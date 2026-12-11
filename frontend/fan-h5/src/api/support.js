@@ -22,6 +22,9 @@ export const markSupportMessagesRead = (conversationId, lastMessageId) => (
 
 export const getSupportUnreadCount = () => request.get('/support/unread-count')
 
+export const getOrderUnreadCounts = (orderIds) =>
+  request.post('/support/orders/unread-counts', { orderIds })
+
 export const getMerchantMessages = (unreadOnly = false, page = 0, size = 20) => (
   request.get('/support/merchant-messages', { params: { unreadOnly, page, size } })
 )

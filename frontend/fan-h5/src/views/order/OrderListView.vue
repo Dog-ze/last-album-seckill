@@ -1,21 +1,25 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   cancelOrder,
   getMyOrders,
+  ORDER_PAGE_SIZE,
   payOrder,
   refundOrder,
 } from '../../api/order'
 import {
   getOrderStatusText,
   getPaymentCountdownText,
+  isAwaitingRefund,
+  isRefundRejected,
 } from '../../utils/order'
 import { canCancelOrder, canRefundOrder } from '../../utils/order-action'
-import { getMyConversations } from '../../api/support'
+import { getOrderUnreadCounts } from '../../api/support'
 
 const orders = ref([])
 const listPage = ref(0)
+const nextPageIsEmpty = ref(false)
 let lastOrderStatus = null
 const route = useRoute()
 const loading = ref(true)
@@ -27,46 +31,65 @@ const cancellingOrderId = ref(null)
 const refundingOrderId = ref(null)
 const selectedRefundOrder = ref(null)
 const refundReason = ref('')
+const refundError = ref('')
+const refundSuccessMessage = ref('')
 const now = ref(Date.now())
 const unreadByOrder = ref({})
 const unreadError = ref('')
 
+const orderFilters = [
+  { status: '', label: '全部' },
+  { status: 'PENDING_PAYMENT', label: '待付款' },
+  { status: 'PAID', label: '已购专辑' },
+]
+
+const refundStatusLabels = {
+  PENDING_MERCHANT: '待商家审核',
+  PLATFORM_REVIEW: '平台处理中',
+  REFUNDED: '已退款',
+  PLATFORM_REJECTED: '平台已驳回',
+  APPEAL_EXPIRED: '申诉已过期',
+}
+
 let clockTimer = null
 let unreadTimer = null
-let loadingUnread = false
+let pendingUnreadRequest = null
 let disposed = false
 let orderLoadVersion = 0
 let fetchingOrders = false
 
 async function loadUnreadCounts() {
-  if (loadingUnread || disposed) return
-  loadingUnread = true
+  if (disposed) return
+  const orderIds = visibleOrderIds.value
+  const scope = unreadScope.value
+  if (!orderIds.length) {
+    pendingUnreadRequest = null
+    unreadByOrder.value = {}
+    unreadError.value = ''
+    return
+  }
+  if (pendingUnreadRequest?.scope === scope) return
+
+  const current = { scope }
+  pendingUnreadRequest = current
+  const isCurrent = () =>
+    !disposed && pendingUnreadRequest === current && unreadScope.value === scope
+
   try {
-    const counts = {}
-    let page = 0
-    let totalPages
-    do {
-      const response = await getMyConversations(page, 100)
-      if (disposed) return
-      for (const conversation of response.data.items) {
-        counts[conversation.orderId] = conversation.unreadCount
-      }
-      totalPages = response.data.totalPages
-      page += 1
-    } while (page < totalPages)
-    unreadByOrder.value = counts
+    const response = await getOrderUnreadCounts(orderIds)
+    if (!isCurrent()) return
+    unreadByOrder.value = response.data ?? {}
     unreadError.value = ''
   } catch (error) {
-    if (!disposed) unreadError.value = error.message || '客服未读消息加载失败'
+    if (isCurrent()) unreadError.value = error.message || '客服未读消息加载失败'
   } finally {
-    loadingUnread = false
+    if (pendingUnreadRequest === current) pendingUnreadRequest = null
   }
 }
 
 function handleVisibilityChange() {
   if (!document.hidden) {
-    loadUnreadCounts()
-    loadOrders({ background: true })
+    void loadOrders({ background: true })
   }
 }
 
@@ -85,7 +108,15 @@ const displayedOrders = computed(() => (
     : orders.value
 ))
 
+const visibleOrderIds = computed(() => displayedOrders.value.map((order) => order.id))
+const unreadScope = computed(() => JSON.stringify([
+  selectedStatus.value,
+  listPage.value,
+  visibleOrderIds.value,
+]))
+
 const hasOrders = computed(() => displayedOrders.value.length > 0)
+const hasNextPage = computed(() => orders.value.length === ORDER_PAGE_SIZE && !nextPageIsEmpty.value)
 
 const pageTitle = computed(() => ({
   PENDING_PAYMENT: '待付款订单',
@@ -122,22 +153,37 @@ function orderActionInProgress() {
     || refundingOrderId.value !== null
 }
 
-async function loadOrders({ background = false } = {}) {
+async function loadOrders({ background = false, page } = {}) {
   if (disposed || (background && (fetchingOrders || orderActionInProgress()))) return
-  if (lastOrderStatus !== selectedStatus.value) { listPage.value = 0; lastOrderStatus = selectedStatus.value }
+  if (lastOrderStatus !== selectedStatus.value) {
+    listPage.value = 0
+    nextPageIsEmpty.value = false
+    lastOrderStatus = selectedStatus.value
+  }
+  const requestedPage = page ?? listPage.value
   const version = ++orderLoadVersion
   fetchingOrders = true
   if (!background) loading.value = true
   loadError.value = ''
 
   try {
-    const response = await getMyOrders(listPage.value, selectedStatus.value)
+    const response = await getMyOrders(requestedPage, selectedStatus.value)
     if (disposed || version !== orderLoadVersion || (background && orderActionInProgress())) return
+    if (requestedPage > listPage.value && response.data.length === 0) {
+      nextPageIsEmpty.value = true
+      return
+    }
+    if (requestedPage !== listPage.value || response.data.at(-1)?.id !== orders.value.at(-1)?.id) {
+      nextPageIsEmpty.value = false
+    }
+    listPage.value = requestedPage
     orders.value = response.data
     hasLoadedOrders.value = true
+    void loadUnreadCounts()
   } catch (error) {
     if (!disposed && version === orderLoadVersion) {
       loadError.value = error.message || '订单加载失败，请重试'
+      if (background) void loadUnreadCounts()
     }
   } finally {
     if (!disposed && version === orderLoadVersion) {
@@ -199,31 +245,34 @@ async function submitCancel(order) {
 }
 
 function openRefundDialog(order) {
-  if (
-    !canRefundOrder(order, now.value)
-    || refundingOrderId.value !== null
-    || payingOrderId.value !== null
-    || cancellingOrderId.value !== null
-  ) return
+  if (!canRefundOrder(order, now.value) || orderActionInProgress()) return
 
   selectedRefundOrder.value = order
   refundReason.value = ''
+  refundError.value = ''
+  refundSuccessMessage.value = ''
 }
 
 function closeRefundDialog() {
   if (refundingOrderId.value !== null) return
   selectedRefundOrder.value = null
   refundReason.value = ''
+  refundError.value = ''
 }
 
 async function submitRefund() {
-  const order = selectedRefundOrder.value
+  if (!selectedRefundOrder.value || orderActionInProgress()) return
+
+  const order = orders.value.find(({ id }) => id === selectedRefundOrder.value.id)
   const reason = refundReason.value.trim()
 
-  if (!order || !canRefundOrder(order, now.value)) return
+  if (!order || !canRefundOrder(order, Date.now())) {
+    refundError.value = '当前订单暂不能提交退款申请，请查看订单状态或申请截止时间'
+    return
+  }
 
-  if (!reason) {
-    errorMessage.value = '请填写退款理由'
+  if (!reason || reason.length > 200) {
+    refundError.value = '请填写 1 至 200 个字符的退款理由'
     return
   }
 
@@ -232,16 +281,21 @@ async function submitRefund() {
   loading.value = false
   refundingOrderId.value = order.id
   errorMessage.value = ''
+  refundError.value = ''
 
   try {
-    await refundOrder(order.id, reason)
-    await loadOrders()
+    const response = await refundOrder(order.id, reason)
+    if (disposed) return
+
+    replaceOrder({ ...order, canRefund: false, refundRequest: response.data })
     selectedRefundOrder.value = null
     refundReason.value = ''
-  } catch (error) {
-    const message = error.message
+    refundSuccessMessage.value = '退款申请已提交'
     await loadOrders()
-    errorMessage.value = message
+  } catch (error) {
+    if (disposed) return
+    refundError.value = error.message || '退款申请提交失败，请重试'
+    await loadOrders()
   } finally {
     refundingOrderId.value = null
   }
@@ -249,16 +303,10 @@ async function submitRefund() {
 
 onMounted(() => {
   loadOrders()
-  loadUnreadCounts()
   clockTimer = window.setInterval(() => {
     now.value = Date.now()
   }, 1000)
-  unreadTimer = window.setInterval(() => {
-    if (!document.hidden) {
-      loadUnreadCounts()
-      loadOrders({ background: true })
-    }
-  }, 5000)
+  unreadTimer = window.setInterval(handleVisibilityChange, 5000)
   document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
@@ -268,23 +316,26 @@ onBeforeUnmount(() => {
   window.clearInterval(unreadTimer)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
+
+watch(selectedStatus, () => loadOrders())
+
 async function changeOrderPage(delta) {
-  if (fetchingOrders || orderActionInProgress()) return
+  if (fetchingOrders || orderActionInProgress() || (delta > 0 && !hasNextPage.value)) return
   const previousPage = listPage.value
-  listPage.value = Math.max(0, previousPage + delta)
-  await loadOrders()
-  if (loadError.value) listPage.value = previousPage
+  const requestedPage = previousPage + delta
+  if (requestedPage < 0) return
+
+  await loadOrders({ page: requestedPage })
+  if (listPage.value === requestedPage && !disposed) {
+    await nextTick()
+    window.scrollTo({ top: 0 })
+  }
 }
 </script>
 
 <template>
   <main class="fan-page">
     <div class="shell">
-      <nav aria-label="订单分页" style="display:flex;gap:12px;padding:12px 0;align-items:center">
-        <button :disabled="listPage === 0 || loading" @click="changeOrderPage(-1)">上一页</button>
-        <span>第 {{ listPage + 1 }} 页</span>
-        <button :disabled="orders.length < 50 || loading" @click="changeOrderPage(1)">下一页</button>
-      </nav>
       <header class="fan-nav">
         <RouterLink class="brand" to="/activity">
           <i class="record-mark" />
@@ -300,14 +351,27 @@ async function changeOrderPage(delta) {
         <h1>{{ pageTitle }}</h1>
         <p>{{ pageDescription }}</p>
         <nav class="order-filter" aria-label="订单筛选">
-          <RouterLink to="/orders">全部</RouterLink>
-          <RouterLink to="/orders?status=PENDING_PAYMENT">待付款</RouterLink>
-          <RouterLink to="/orders?status=PAID">已购专辑</RouterLink>
+          <RouterLink
+            v-for="filter in orderFilters"
+            :key="filter.status"
+            :to="{ path: '/orders', query: filter.status ? { status: filter.status } : {} }"
+            custom
+            v-slot="{ href, navigate }"
+          >
+            <a
+              :href="href"
+              :aria-current="selectedStatus === filter.status ? 'page' : undefined"
+              @click="navigate"
+            >{{ filter.label }}</a>
+          </RouterLink>
         </nav>
       </section>
 
       <p v-if="errorMessage" class="form-error">
         {{ errorMessage }}
+      </p>
+      <p v-if="refundSuccessMessage" class="order-time" role="status">
+        {{ refundSuccessMessage }}
       </p>
       <p v-if="unreadError" class="form-error" role="status">客服未读消息暂时无法更新。<button type="button" class="unread-retry" @click="loadUnreadCounts">重试</button></p>
 
@@ -345,7 +409,14 @@ async function changeOrderPage(delta) {
                 <p>{{ order.artistName }}</p>
               </div>
 
-              <span class="order-status">
+              <span
+                class="order-status"
+                :class="{
+                  'order-status-refund': isAwaitingRefund(order),
+                  'order-status-refund-rejected':
+                    isRefundRejected(order) && order.refundRequest?.status === 'MERCHANT_REJECTED',
+                }"
+              >
                 {{ getOrderStatusText(order) }}
               </span>
             </div>
@@ -358,8 +429,13 @@ async function changeOrderPage(delta) {
                 <strong>¥{{ formatMoney(order.totalAmount) }}</strong>
               </div>
 
-              <div>
-                <span>付款倒计时</span>
+              <div :class="{
+                'order-info-refund': isAwaitingRefund(order),
+                'order-info-refund-rejected': isRefundRejected(order),
+              }">
+                <span v-if="isAwaitingRefund(order) || isRefundRejected(order) || order.status === 'REFUNDED'">退款状态</span>
+                <span v-else-if="order.status === 'PENDING_PAYMENT'">付款倒计时</span>
+                <span v-else>付款状态</span>
                 <strong>{{ getPaymentCountdownText(order, now) }}</strong>
               </div>
             </div>
@@ -378,6 +454,16 @@ async function changeOrderPage(delta) {
 
             <p v-if="order.status === 'REFUNDED'" class="order-time">
               退款时间：{{ formatDateTime(order.refundedAt) }}
+            </p>
+
+            <p v-if="order.refundRequest && !isRefundRejected(order)" class="order-time">
+              退款申请：{{ refundStatusLabels[order.refundRequest.status] || '处理中' }}
+            </p>
+            <p
+              v-if="isRefundRejected(order) && order.refundRequest.decisionReason"
+              class="order-time refund-decision-reason"
+            >
+              <strong>拒绝理由：</strong>{{ order.refundRequest.decisionReason }}
             </p>
 
             <div v-if="order.canPay" class="order-action-row">
@@ -402,38 +488,56 @@ async function changeOrderPage(delta) {
             <div v-if="canRefundOrder(order, now)" class="order-action-row">
               <button
                 class="secondary-button order-refund-button"
-                :disabled="refundingOrderId === order.id"
+                :disabled="orderActionInProgress()"
                 @click="openRefundDialog(order)"
               >
-                {{ refundingOrderId === order.id ? '正在退款…' : '申请退款' }}
+                申请退款
               </button>
             </div>
 
             <div class="order-support-row">
+              <RouterLink
+                class="order-support-link"
+                :to="{ path: '/platform-support', query: { orderId: order.id } }"
+              >
+                咨询平台
+              </RouterLink>
               <RouterLink class="order-support-link" :to="`/orders/${order.id}/support`">联系商家 <span v-if="unreadByOrder[order.id] > 0" class="support-unread" :aria-label="`${unreadByOrder[order.id]} 条未读消息`">{{ unreadByOrder[order.id] > 99 ? '99+' : unreadByOrder[order.id] }}</span></RouterLink>
             </div>
           </div>
         </article>
       </div>
 
+      <nav v-if="listPage > 0 || hasNextPage" class="order-pagination" aria-label="订单分页">
+        <button type="button" :disabled="listPage === 0 || loading || orderActionInProgress()" @click="changeOrderPage(-1)">
+          上一页
+        </button>
+        <span aria-live="polite">第 {{ listPage + 1 }} 页</span>
+        <button type="button" :disabled="!hasNextPage || loading || orderActionInProgress()" @click="changeOrderPage(1)">
+          下一页
+        </button>
+      </nav>
+
       <div v-if="selectedRefundOrder" class="refund-dialog-backdrop" @click.self="closeRefundDialog">
         <form class="refund-dialog" role="dialog" aria-modal="true" aria-labelledby="refund-dialog-title" @submit.prevent="submitRefund">
           <h2 id="refund-dialog-title">申请退款</h2>
-          <p>请填写退款理由。退款后，该专辑名额将优先递补给候补用户。</p>
+          <p>请填写退款理由。提交后由商家审核，你可以在订单页查看进度。</p>
           <label for="refund-reason">退款理由</label>
           <textarea
             id="refund-reason"
             v-model="refundReason"
             maxlength="200"
             required
+            :disabled="refundingOrderId !== null"
             placeholder="请填写退款理由"
           />
+          <p v-if="refundError" class="form-error" role="alert">{{ refundError }}</p>
           <div class="refund-dialog-actions">
             <button type="button" class="secondary-button" :disabled="refundingOrderId !== null" @click="closeRefundDialog">
-              暂不退款
+              取消
             </button>
             <button type="submit" class="primary-button" :disabled="refundingOrderId !== null">
-              {{ refundingOrderId !== null ? '正在退款…' : '确认退款' }}
+              {{ refundingOrderId !== null ? '正在提交…' : '提交申请' }}
             </button>
           </div>
         </form>
@@ -444,15 +548,27 @@ async function changeOrderPage(delta) {
 
 <style scoped>
 .order-filter { display: flex; gap: 8px; margin-top: 14px; overflow-x: auto; padding-bottom: 2px; }
-.order-filter a { flex: 0 0 auto; padding: 7px 11px; border: 1px solid var(--fan-line); border-radius: 999px; color: var(--fan-muted); font-size: 12px; font-weight: 700; text-decoration: none; }
-.order-filter a.router-link-exact-active { border-color: var(--fan-button); color: #fff; background: var(--fan-button); }
-.order-filter a:focus-visible { outline: 3px solid rgba(229, 102, 92, .24); outline-offset: 2px; }
+.order-filter a { flex: 0 0 auto; padding: 7px 11px; border: 1px solid var(--fan-line); border-radius: 999px; background: #fff; color: var(--fan-muted); font-size: 12px; font-weight: 700; text-decoration: none; }
+.order-filter a[aria-current="page"] { border-color: var(--fan-button); color: #fff; background: var(--fan-button); }
+.order-filter a:focus-visible, .order-pagination button:focus-visible { outline: 3px solid rgba(229, 102, 92, .3); outline-offset: 2px; }
+.order-title-row > div { min-width: 0; }
+.refund-decision-reason { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: #fff4f2; color: #8a3934; overflow-wrap: anywhere; white-space: pre-wrap; }
+.order-status-refund { color: #8a4b10; background: #fff1dd; }
+.order-info-grid .order-info-refund { background: #fff8ed; }
+.order-info-refund strong { color: #8a4b10; }
+.order-status-refund-rejected { color: #8a3934; background: #ffe9e5; }
+.order-info-grid .order-info-refund-rejected { background: #fff4f2; }
+.order-info-refund-rejected strong { color: #8a3934; }
+.order-pagination { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; margin-top: 16px; color: var(--fan-muted); font-size: 13px; }
+.order-pagination button { min-height: 44px; padding: 0 14px; border: 1px solid var(--fan-line); border-radius: 10px; background: #fff; color: var(--fan-button); font: inherit; font-weight: 700; cursor: pointer; }
+.order-pagination button:hover:not(:disabled) { border-color: var(--fan-button); }
+.order-pagination button:disabled { opacity: .55; cursor: not-allowed; }
 .order-action-row { display: flex; gap: 10px; margin-top: 12px; }
 .order-action-row button { flex: 1; min-height: 42px; height: 42px; margin-top: 12px; }
 .secondary-button { border: 1px solid var(--fan-line); border-radius: 10px; background: #fff; color: var(--fan-muted); font: inherit; font-weight: 700; }
 .secondary-button:disabled { opacity: .6; cursor: not-allowed; }
 .order-refund-button { color: #c84c47; border-color: #e7b8b5; }
-.order-support-row { margin-top: 12px; }
+.order-support-row { display: grid; gap: 8px; margin-top: 12px; }
 .order-support-link { box-sizing: border-box; display: flex; align-items: center; justify-content: center; min-height: 42px; border: 1px solid var(--fan-line); border-radius: 10px; background: #fff; color: var(--fan-button); font-size: 14px; font-weight: 700; text-decoration: none; }
 .order-support-link:focus-visible { outline: 3px solid rgba(229, 102, 92, .24); outline-offset: 2px; }
 .support-unread { display: inline-flex; align-items: center; justify-content: center; min-width: 21px; height: 21px; margin-left: 8px; padding: 0 6px; border-radius: 999px; background: #e5665c; color: #fff; font-size: 11px; font-weight: 800; }
@@ -461,6 +577,7 @@ async function changeOrderPage(delta) {
 .refund-dialog { width: min(100%, 360px); padding: 22px; border-radius: 16px; background: #fff; box-shadow: 0 18px 48px rgba(16, 29, 50, .24); }
 .refund-dialog h2 { margin: 0; font-size: 19px; }
 .refund-dialog p { margin: 9px 0 16px; color: var(--fan-muted); font-size: 13px; line-height: 1.6; }
+.refund-dialog .form-error { color: #c84c47; }
 .refund-dialog label { display: block; margin-bottom: 7px; color: var(--fan-ink); font-size: 13px; font-weight: 700; }
 .refund-dialog textarea { box-sizing: border-box; width: 100%; min-height: 96px; padding: 10px; border: 1px solid var(--fan-line); border-radius: 10px; color: var(--fan-ink); font: inherit; resize: vertical; }
 .refund-dialog textarea:focus { border-color: var(--fan-button); outline: 3px solid rgba(229, 102, 92, .16); }

@@ -1,4 +1,6 @@
 package com.album.last.order.service;
+
+import com.album.last.order.seckill.SeckillRedisKeys;
 import com.album.last.activity.*;
 import com.album.last.activity.service.ActivityStockService;
 import com.album.last.order.*;
@@ -18,7 +20,7 @@ class ReviewedRequestClosureServiceTest {
     final EntityManager em=mock(EntityManager.class);
     final StringRedisTemplate redis=mock(StringRedisTemplate.class);
     final ActivityStockService stock=mock(ActivityStockService.class);
-    final ReviewedRequestClosureService service=new ReviewedRequestClosureService(requests,activities,em,redis,stock);
+    final ReviewedRequestClosureService service=new ReviewedRequestClosureService(new SeckillRedisKeys(false), requests,activities,em,redis,stock);
     final ActivityEntity activity=new ActivityEntity();
     TypedQuery<SeckillRequestEntity> batchQuery;
     TypedQuery<Long> count;

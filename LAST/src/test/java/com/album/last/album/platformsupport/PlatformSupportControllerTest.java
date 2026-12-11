@@ -10,6 +10,7 @@ import jakarta.persistence.TypedQuery;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
@@ -22,7 +23,7 @@ import static org.mockito.Mockito.*;
 class PlatformSupportControllerTest {
     private final EntityManager em = mock(EntityManager.class);
     private final MerchantRepository merchants = mock(MerchantRepository.class);
-    private final PlatformSupportController controller = new PlatformSupportController(em, merchants);
+    private final PlatformSupportController controller = new PlatformSupportController(em, merchants, mock(JdbcTemplate.class));
     private final LoginUser merchant = new LoginUser(1L, "merchant", UserRole.MERCHANT);
     private final LoginUser admin = new LoginUser(2L, "admin", UserRole.ADMIN);
     private final LoginUser fan = new LoginUser(3L, "fan", UserRole.FAN);
@@ -41,8 +42,8 @@ class PlatformSupportControllerTest {
     @Test
     void merchantAndAdminCanSendMessages() {
         conversation(10L); merchantBelongsTo(10L);
-        var merchantMessage = controller.sendMessage(merchant, 9L, new PlatformSupportController.SendMessageRequest("  你好  ")).getData();
-        var adminMessage = controller.sendMessage(admin, 9L, new PlatformSupportController.SendMessageRequest("收到")).getData();
+        var merchantMessage = controller.sendMessage(merchant, 9L, new PlatformSupportController.SendMessageRequest("  你好  ", null)).getData();
+        var adminMessage = controller.sendMessage(admin, 9L, new PlatformSupportController.SendMessageRequest("收到", null)).getData();
         assertEquals("你好", merchantMessage.content());
         assertEquals("MERCHANT", merchantMessage.senderRole());
         assertEquals("ADMIN", adminMessage.senderRole());
@@ -55,10 +56,10 @@ class PlatformSupportControllerTest {
     void rejectsOtherMerchantFanAndInvalidMessages() {
         conversation(11L); merchantBelongsTo(10L);
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () -> controller.listMessages(merchant, 9L, 0, 20)).getStatusCode());
-        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () -> controller.sendMessage(fan, 9L, new PlatformSupportController.SendMessageRequest("hi"))).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () -> controller.sendMessage(fan, 9L, new PlatformSupportController.SendMessageRequest("hi", null))).getStatusCode());
         assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ResponseStatusException.class, () -> controller.unreadCount(null)).getStatusCode());
-        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> controller.sendMessage(admin, 9L, new PlatformSupportController.SendMessageRequest(" "))).getStatusCode());
-        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> controller.sendMessage(admin, 9L, new PlatformSupportController.SendMessageRequest("x".repeat(1001)))).getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> controller.sendMessage(admin, 9L, new PlatformSupportController.SendMessageRequest(" ", null))).getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> controller.sendMessage(admin, 9L, new PlatformSupportController.SendMessageRequest("x".repeat(1001), null))).getStatusCode());
         verify(em, never()).persist(any());
     }
 

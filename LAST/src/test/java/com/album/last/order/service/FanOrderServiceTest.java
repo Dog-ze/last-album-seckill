@@ -9,6 +9,9 @@ import com.album.last.auth.LoginUser;
 import com.album.last.order.OrderEntity;
 import com.album.last.order.OrderRepository;
 import com.album.last.order.OrderStatus;
+import com.album.last.order.refund.RefundRequestEntity;
+import com.album.last.order.refund.RefundRequestRepository;
+import com.album.last.order.refund.RefundRequestStatus;
 import com.album.last.notification.service.NotificationService;
 import com.album.last.order.vo.OrderResponse;
 import com.album.last.user.UserRole;
@@ -29,10 +32,12 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -60,6 +65,9 @@ class FanOrderServiceTest {
 
     @Mock
     private NotificationService notificationService;
+
+    @Mock
+    private RefundRequestRepository refundRequestRepository;
 
     @InjectMocks
     private FanOrderService fanOrderService;
@@ -133,6 +141,38 @@ class FanOrderServiceTest {
         OrderResponse response = fanOrderService.getMyOrders(loginUser(1L)).get(0);
 
         assertFalse(response.isCanRefund());
+    }
+
+    @Test
+    void orderListLoadsRefundSummariesTogetherAndBlocksActiveRequestsOnly() {
+        LocalDateTime appliedAt = LocalDateTime.now().minusMinutes(2);
+        OrderEntity awaitingReview = pendingOrder(10L, 1L);
+        OrderEntity expiredAppeal = pendingOrder(11L, 1L);
+        OrderEntity withoutRequest = pendingOrder(12L, 1L);
+        List.of(awaitingReview, expiredAppeal, withoutRequest)
+                .forEach(order -> order.setStatus(OrderStatus.PAID));
+        RefundRequestEntity active = refundRequest(101L, 10L, RefundRequestStatus.PENDING_MERCHANT, appliedAt);
+        RefundRequestEntity expired = refundRequest(102L, 11L, RefundRequestStatus.APPEAL_EXPIRED, appliedAt);
+
+        when(orderRepository.findByUserIdOrderByCreatedAtDesc(1L))
+                .thenReturn(List.of(awaitingReview, expiredAppeal, withoutRequest));
+        when(activityRepository.findAllById(any())).thenReturn(List.of(
+                refundActivity(appliedAt.minusMinutes(5), appliedAt.plusHours(1))
+        ));
+        when(refundRequestRepository.findLatestByOrderIds(Set.of(10L, 11L, 12L)))
+                .thenReturn(List.of(expired, active));
+
+        List<OrderResponse> responses = fanOrderService.getMyOrders(loginUser(1L));
+
+        assertEquals(OrderStatus.PAID, responses.get(0).getStatus());
+        assertEquals(101L, responses.get(0).getRefundRequest().id());
+        assertEquals(appliedAt, responses.get(0).getRefundRequest().appliedAt());
+        assertFalse(responses.get(0).isCanRefund());
+        assertEquals(RefundRequestStatus.APPEAL_EXPIRED, responses.get(1).getRefundRequest().status());
+        assertTrue(responses.get(1).isCanRefund());
+        assertNull(responses.get(2).getRefundRequest());
+        assertTrue(responses.get(2).isCanRefund());
+        verify(refundRequestRepository).findLatestByOrderIds(Set.of(10L, 11L, 12L));
     }
 
     @ParameterizedTest
@@ -263,6 +303,17 @@ class FanOrderServiceTest {
 
     private LoginUser loginUser(Long userId) {
         return new LoginUser(userId, "fan" + userId, UserRole.FAN);
+    }
+
+    private RefundRequestEntity refundRequest(
+            Long id, Long orderId, RefundRequestStatus status, LocalDateTime appliedAt
+    ) {
+        RefundRequestEntity request = new RefundRequestEntity();
+        request.setId(id);
+        request.setOrderId(orderId);
+        request.setStatus(status);
+        request.setAppliedAt(appliedAt);
+        return request;
     }
 
     private OrderEntity pendingOrder(Long orderId, Long userId) {

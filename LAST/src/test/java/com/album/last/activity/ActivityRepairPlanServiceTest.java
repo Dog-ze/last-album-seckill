@@ -1,5 +1,7 @@
 package com.album.last.activity;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.service.ActivityRepairPlanService;
 import com.album.last.activity.service.ActivityStockService;
 import com.album.last.auth.LoginUser;
@@ -33,7 +35,7 @@ class ActivityRepairPlanServiceTest {
     private final EntityManager entityManager = mock(EntityManager.class);
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
     private final ActivityStockService stock = mock(ActivityStockService.class);
-    private final ActivityRepairPlanService service = new ActivityRepairPlanService(activities, entityManager, redis, stock);
+    private final ActivityRepairPlanService service = new ActivityRepairPlanService(new SeckillRedisKeys(false), activities, entityManager, redis, stock);
     private ActivityEntity activity;
 
     @BeforeEach

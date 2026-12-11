@@ -4,6 +4,8 @@ import com.album.last.auth.LoginUser;
 import com.album.last.auth.TokenService;
 import com.album.last.user.UserRole;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import java.util.Optional;
@@ -33,11 +35,12 @@ class NotificationSocketTest {
         verify(session).close(any());
     }
 
-    @Test
-    void sendsOnlyToAuthenticatedRecipient() throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = UserRole.class, names = {"FAN", "MERCHANT"})
+    void sendsOnlyToAuthenticatedRecipient(UserRole role) throws Exception {
         TokenService tokens = mock(TokenService.class);
-        when(tokens.findLoginUser("a")).thenReturn(Optional.of(new LoginUser(1L, "a", UserRole.FAN)));
-        when(tokens.findLoginUser("b")).thenReturn(Optional.of(new LoginUser(2L, "b", UserRole.FAN)));
+        when(tokens.findLoginUser("a")).thenReturn(Optional.of(new LoginUser(1L, "a", role)));
+        when(tokens.findLoginUser("b")).thenReturn(Optional.of(new LoginUser(2L, "b", role)));
         WebSocketSession a = mock(WebSocketSession.class);
         WebSocketSession b = mock(WebSocketSession.class);
         when(a.getId()).thenReturn("a");
@@ -50,6 +53,15 @@ class NotificationSocketTest {
         clearInvocations(a, b);
         socket.onNotification(new NotificationCreated(1L));
         verify(a).sendMessage(argThat(message -> "NOTIFICATION".equals(message.getPayload())));
+        verify(b, never()).sendMessage(any());
+
+        clearInvocations(a, b);
+        socket.onNotification(new NotificationCreated(1L, 38L));
+        if (role == UserRole.FAN) {
+            verify(a).sendMessage(argThat(message -> "PLATFORM_REPLY:38".equals(message.getPayload())));
+        } else {
+            verify(a, never()).sendMessage(any());
+        }
         verify(b, never()).sendMessage(any());
     }
 }

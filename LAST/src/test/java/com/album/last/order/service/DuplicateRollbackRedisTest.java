@@ -1,54 +1,72 @@
 package com.album.last.order.service;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.service.ActivityStockService;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.server.ResponseStatusException;
-import java.net.ServerSocket;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 使用独立临时 Redis 进程，不连接业务 Redis，不读写其持久化文件。 */
-@EnabledIfSystemProperty(named = "last.test.redisExecutable", matches = ".+")
 class DuplicateRollbackRedisTest {
-    private static Process process;
+    private static TestRedisServer server;
     private static LettuceConnectionFactory connections;
     private static StringRedisTemplate redis;
     private static SeckillRedisService service;
 
     @BeforeAll
     static void startIsolatedRedis() throws Exception {
-        Path dir = Files.createTempDirectory(Path.of("target"), "duplicate-redis-").toAbsolutePath();
-        int port;
-        try (ServerSocket freePort = new ServerSocket(0)) { port = freePort.getLocalPort(); }
-        Path config = dir.resolve("redis.conf");
-        Files.writeString(config, "bind 127.0.0.1\nport " + port + "\nsave \"\"\nappendonly no\ndir \""
-                + dir.toString().replace('\\', '/') + "\"\n");
-        process = new ProcessBuilder(System.getProperty("last.test.redisExecutable"), config.toString())
-                .directory(dir.toFile()).redirectErrorStream(true)
-                .redirectOutput(dir.resolve("server.log").toFile()).start();
-        connections = new LettuceConnectionFactory("127.0.0.1", port);
-        connections.afterPropertiesSet(); connections.start();
+        server = TestRedisServer.start();
+        var config = new RedisStandaloneConfiguration("127.0.0.1", server.port);
+        config.setPassword(server.password);
+        connections = new LettuceConnectionFactory(config);
+        connections.afterPropertiesSet();
         redis = new StringRedisTemplate(connections);
-        boolean ready = false;
-        for (int attempt = 0; attempt < 50 && process.isAlive(); attempt++) {
-            try { redis.opsForValue().get("ready"); ready = true; break; }
-            catch (RuntimeException exception) { Thread.sleep(100); }
+        service = new SeckillRedisService(new SeckillRedisKeys(false), redis, new ActivityStockService(new SeckillRedisKeys(false), redis));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void publicationFailureLeavesEitherOldOrFullyInitializedState(boolean clusterKeys) {
+        var keys = new SeckillRedisKeys(clusterKeys);
+        long activityId = 9701L;
+        String stock = keys.stock(activityId);
+        String users = keys.purchasedUsers(activityId);
+        for (boolean sent : new boolean[]{false, true}) {
+            redis.opsForValue().set(stock, "7");
+            redis.opsForSet().add(users, "31");
+            var interrupted = new StringRedisTemplate(connections) {
+                @Override
+                public <T> T execute(org.springframework.data.redis.core.script.RedisScript<T> script,
+                                     java.util.List<String> scriptKeys, Object... args) {
+                    if (sent) {
+                        super.execute(script, scriptKeys, args);
+                    }
+                    throw new org.springframework.dao.DataAccessResourceFailureException("Simulated disconnect");
+                }
+            };
+            assertThrows(org.springframework.dao.DataAccessResourceFailureException.class,
+                    () -> new ActivityStockService(keys, interrupted).initializeStock(activityId, 2));
+            assertEquals(sent ? "2" : "7", redis.opsForValue().get(stock));
+            assertEquals(!sent, redis.opsForSet().isMember(users, "31"));
+
+            var inventory = new ActivityStockService(keys, redis);
+            inventory.initializeStock(activityId, 2);
+            assertEquals("2", redis.opsForValue().get(stock));
+            assertFalse(redis.hasKey(users));
         }
-        if (!ready) {
-            stopIsolatedRedis();
-            fail("独立测试 Redis 未启动，参见 " + dir.resolve("server.log"));
-        }
-        service = new SeckillRedisService(redis, new ActivityStockService(redis));
     }
 
     @AfterAll
     static void stopIsolatedRedis() throws Exception {
-        if (connections != null) connections.destroy();
-        if (process != null) { process.destroy(); if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) process.destroyForcibly(); }
+        try {
+            if (connections != null) connections.destroy();
+        } finally {
+            if (server != null) server.close();
+        }
     }
 
     @Test
@@ -152,7 +170,7 @@ class DuplicateRollbackRedisTest {
 
     @Test void trackedCancellationBeforeReserveFencesLateReservation() {
         redis.opsForValue().set("seckill:activity:stock:820", "20");
-        service.rollbackTrackedRequest("tracked-820",820L,12L,false,false);
+        service.rollbackTrackedRequest("tracked-820",820L,12L,false,false,false);
         assertThrows(ResponseStatusException.class,()->service.trySeckill("tracked-820",820L,12L));
         assertEquals("20",redis.opsForValue().get("seckill:activity:stock:820"));
         assertFalse(redis.opsForSet().isMember("seckill:activity:purchased-users:820","12"));
@@ -162,8 +180,8 @@ class DuplicateRollbackRedisTest {
         assertEquals(com.album.last.order.seckill.SeckillRedisResult.SUCCESS,service.trySeckill("tracked-821",821L,12L));
         assertEquals(com.album.last.order.seckill.SeckillRedisResult.SUCCESS,service.trySeckill("tracked-821",821L,12L));
         assertEquals("19",redis.opsForValue().get("seckill:activity:stock:821"));
-        service.rollbackTrackedRequest("tracked-821",821L,12L,false,false);
-        service.rollbackTrackedRequest("tracked-821",821L,12L,false,false);
+        service.rollbackTrackedRequest("tracked-821",821L,12L,false,false,false);
+        service.rollbackTrackedRequest("tracked-821",821L,12L,false,false,false);
         assertThrows(ResponseStatusException.class,()->service.trySeckill("tracked-821",821L,12L));
         assertEquals("20",redis.opsForValue().get("seckill:activity:stock:821"));
     }
@@ -171,27 +189,39 @@ class DuplicateRollbackRedisTest {
         redis.opsForValue().set("seckill:activity:stock:822","19");
         redis.opsForSet().add("seckill:activity:purchased-users:822","12");
         assertEquals(com.album.last.order.seckill.SeckillRedisResult.DUPLICATE,service.trySeckill("tracked-822",822L,12L));
-        service.rollbackTrackedRequest("tracked-822",822L,12L,true,true);
+        service.rollbackTrackedRequest("tracked-822",822L,12L,true,true,false);
         assertEquals("19",redis.opsForValue().get("seckill:activity:stock:822"));
         assertTrue(redis.opsForSet().isMember("seckill:activity:purchased-users:822","12"));
     }
     @Test void trackedCompensationCannotSwitchTypesOrAcceptCorruptedOwnership() {
         redis.opsForValue().set("seckill:activity:stock:823","20");
-        service.rollbackTrackedRequest("tracked-823",823L,12L,false,false);
-        assertThrows(ReconciliationRequiredException.class,()->service.rollbackTrackedRequest("tracked-823",823L,12L,true,false));
+        service.rollbackTrackedRequest("tracked-823",823L,12L,false,false,false);
+        assertThrows(ReconciliationRequiredException.class,()->service.rollbackTrackedRequest("tracked-823",823L,12L,true,false,false));
         redis.opsForValue().set("seckill:reservation:tracked-824","RESERVED:824:999");
-        assertThrows(ReconciliationRequiredException.class,()->service.rollbackTrackedRequest("tracked-824",824L,12L,false,false));
+        assertThrows(ReconciliationRequiredException.class,()->service.rollbackTrackedRequest("tracked-824",824L,12L,false,false,false));
+    }
+    @Test void missingConfirmedMarkerLeavesRequestForReview() {
+        String stock = "seckill:activity:stock:826";
+        redis.opsForValue().set(stock, "1");
+        assertEquals(com.album.last.order.seckill.SeckillRedisResult.SUCCESS,
+                service.trySeckill("tracked-826", 826L, 12L));
+        redis.delete("seckill:reservation:tracked-826");
+        assertThrows(ReconciliationRequiredException.class,
+                () -> service.rollbackTrackedRequest("tracked-826", 826L, 12L, false, false, true));
+        assertEquals("0", redis.opsForValue().get(stock));
+        assertTrue(redis.opsForSet().isMember("seckill:activity:purchased-users:826", "12"));
+        assertFalse(redis.hasKey("seckill:request-rollback:tracked-826"));
     }
     @Test void trackedInvalidStockNeverRemovesQualification() {
         redis.opsForValue().set("seckill:activity:stock:825","20");
         service.trySeckill("tracked-825",825L,12L);
         redis.opsForValue().set("seckill:activity:stock:825","1.5");
-        assertThrows(ReconciliationRequiredException.class,()->service.rollbackTrackedRequest("tracked-825",825L,12L,false,false));
+        assertThrows(ReconciliationRequiredException.class,()->service.rollbackTrackedRequest("tracked-825",825L,12L,false,false,false));
         assertTrue(redis.opsForSet().isMember("seckill:activity:purchased-users:825","12"));
         assertFalse(redis.hasKey("seckill:request-rollback:tracked-825"));
     }
     @Test void followupRejectsInvalidStockBeforeRemovingQualification() {
-        var followup = new com.album.last.order.followup.OrderFollowupRedis(redis,new ActivityStockService(redis));
+        var followup = new com.album.last.order.followup.OrderFollowupRedis(new SeckillRedisKeys(false), redis,new ActivityStockService(new SeckillRedisKeys(false), redis));
         var task = new com.album.last.order.followup.OrderFollowupTask();
         task.setActivityId(826L); task.setSourceOrderId(826L); task.setFromUserId(12L);
         for(String invalid : new String[]{"1.5","-1","01","2147483647","9223372036854775807"}) {

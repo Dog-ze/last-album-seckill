@@ -66,7 +66,7 @@ public class OrderCancellationService {
 
         orderRepository.save(order);
 
-        // 递补下一人；如果没有候补，则释放资格和库存。
-        waitlistFulfillmentService.fulfillAfterOrderCancelled(order, now);
+        // 取消结果和待处理任务在同一事务内提交。
+        waitlistFulfillmentService.enqueueAfterCancelled(order);
     }
 }

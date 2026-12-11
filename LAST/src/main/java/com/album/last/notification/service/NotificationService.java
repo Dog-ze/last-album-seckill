@@ -40,6 +40,42 @@ public class NotificationService {
                 "订单 " + order.getOrderNo() + " 请在 " + order.getPaymentDeadline().format(DATE_TIME_FORMATTER) + " 前完成付款。");
     }
 
+    /** 由退款审核事务调用，推送在事务提交后执行。 */
+    public void createRefundReviewResult(OrderEntity order, boolean approved) {
+        String title = approved ? "退款申请已通过" : "商家已拒绝退款";
+        String result = approved ? "已完成模拟退款。" : "的退款申请未通过，请在订单页查看拒绝理由。";
+        createOrderNotice(order, NotificationType.REFUND_REVIEW_RESULT, title,
+                "订单 " + order.getOrderNo() + result);
+    }
+
+    public void createPlatformRefundRejection(OrderEntity order, String reason) {
+        createOrderNotice(
+                order,
+                NotificationType.REFUND_REVIEW_RESULT,
+                "平台已拒绝退款（订单 " + order.getOrderNo() + "）",
+                reason
+        );
+    }
+
+    public void createRefundReminder(long merchantUserId, String orderNo) {
+        createNotice(merchantUserId, NotificationType.REFUND_REMINDER, "退款申请催办",
+                "订单 " + orderNo + " 的退款申请仍待审核，请前往退款管理查看。");
+    }
+
+    public void createRefundTransfer(Long userId, String content) {
+        createNotice(userId, NotificationType.REFUND_TRANSFER, "退款已转平台审核", content);
+    }
+
+    private void createNotice(Long userId, NotificationType type, String title, String content) {
+        NotificationEntity notice = new NotificationEntity();
+        notice.setUserId(userId);
+        notice.setType(type);
+        notice.setTitle(title);
+        notice.setContent(content);
+        notificationRepository.save(notice);
+        eventPublisher.publishEvent(new NotificationCreated(userId));
+    }
+
     private void createOrderNotice(OrderEntity order, NotificationType type, String title, String content) {
         NotificationEntity notification = new NotificationEntity();
         notification.setUserId(order.getUserId());

@@ -1,0 +1,4 @@
+app:
+  notifications:
+    broadcast: true
+    channel: ${LAST_NOTIFICATION_CHANNEL:last:prod:notifications}

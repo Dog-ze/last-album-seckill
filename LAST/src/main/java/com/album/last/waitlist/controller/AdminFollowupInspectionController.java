@@ -1,5 +1,7 @@
 package com.album.last.waitlist.controller;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.ActivityEntity;
 import com.album.last.activity.ActivityRepository;
 import com.album.last.activity.service.ActivityStockService;
@@ -25,6 +27,7 @@ import java.util.List;
 @RequestMapping("/api/admin/waitlist")
 @RequiredArgsConstructor
 public class AdminFollowupInspectionController {
+    private final SeckillRedisKeys redisKeys;
     private static final int MAX_ORDER_RESULTS = 100;
     private final OrderFollowupTaskRepository taskRepository;
     private final ActivityRepository activityRepository;
@@ -66,7 +69,7 @@ public class AdminFollowupInspectionController {
             String value = redisTemplate.opsForValue().get(stockKey);
             Boolean from = redisTemplate.opsForSet().isMember(usersKey, String.valueOf(task.getFromUserId()));
             Boolean to = task.getToUserId() == null ? null : redisTemplate.opsForSet().isMember(usersKey, String.valueOf(task.getToUserId()));
-            Boolean done = redisTemplate.hasKey("seckill:followup:done:" + task.getSourceOrderId());
+            Boolean done = redisTemplate.hasKey(redisKeys.followup(task.getActivityId(), task.getSourceOrderId()));
             return new RedisInspection(value != null, value, task.getFromUserId(), from, task.getToUserId(), to, done);
         } catch (RedisConnectionFailureException e) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Redis 暂时不可用，无法检查库存和资格", e);

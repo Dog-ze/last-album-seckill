@@ -1,23 +1,45 @@
 package com.album.last.order.service;
 
+import com.album.last.activity.ActivityEntity;
+import com.album.last.activity.ActivityRepository;
+import com.album.last.activity.ActivityStatus;
 import com.album.last.activity.service.ActivityStockService;
+import com.album.last.auth.LoginUser;
 import com.album.last.order.followup.OrderFollowupRedis;
 import com.album.last.order.followup.OrderFollowupTask;
 import com.album.last.order.seckill.SeckillRedisResult;
+import com.album.last.order.seckill.SeckillRequestRepository;
+import com.album.last.user.UserRole;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.data.redis.core.StringRedisTemplate;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 
-@org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="last.test.redisIntegration", matches="true")
-@SpringBootTest(properties = "app.order-followup.enabled=false")
+@Import(TestRedisConfiguration.class)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SpringBootTest(properties = {
+        "app.order-followup.enabled=false",
+        "spring.datasource.url=jdbc:h2:mem:seckill_redis;MODE=MySQL;DB_CLOSE_DELAY=-1"
+})
 class SeckillRedisIntegrationTest {
 
     private static final Long ACTIVITY_ID = 9_999_991L;
@@ -33,6 +55,15 @@ class SeckillRedisIntegrationTest {
 
     @Autowired
     private OrderFollowupRedis followupRedis;
+
+    @Autowired
+    private ActivityRepository activities;
+
+    @Autowired
+    private SeckillRequestRepository requests;
+
+    @Autowired
+    private SeckillService seckillService;
 
     private final java.util.List<String> reservationIds = new java.util.ArrayList<>();
     private SeckillRedisResult reserve(Long activityId, Long userId) {
@@ -52,6 +83,93 @@ class SeckillRedisIntegrationTest {
         stringRedisTemplate.delete(
                 activityStockService.getPurchasedUsersKey(ACTIVITY_ID)
         );
+    }
+
+    @Test
+    void soldOutRequestUsesRealRedisAndCreatesNoDatabaseRequest() {
+        var activity = new ActivityEntity();
+        activity.setMerchantId(1L);
+        activity.setAlbumId(1L);
+        activity.setName("Sold out precheck");
+        activity.setPrice(BigDecimal.ONE);
+        activity.setTotalStock(1);
+        activity.setAvailableStock(1);
+        activity.setPurchaseLimit(1);
+        activity.setPaymentTimeoutMinutes(15);
+        activity.setStatus(ActivityStatus.PUBLISHED);
+        activity.setSaleStartTime(LocalDateTime.now().minusHours(1));
+        activity.setSaleEndTime(LocalDateTime.now().plusHours(1));
+        Long activityId = activities.saveAndFlush(activity).getId();
+        activityStockService.initializeStock(activityId, 0);
+        try {
+            var fan = new LoginUser(1002L, "fan1002", UserRole.FAN);
+            var response = seckillService.seckill(fan, activityId);
+            assertEquals(SeckillRedisResult.SOLD_OUT, response.getResult());
+            assertNull(response.getRequestId());
+            assertTrue(requests.findByActivityIdAndUserId(activityId, fan.getId()).isEmpty());
+        } finally {
+            stringRedisTemplate.delete(activityStockService.getStockKey(activityId));
+            stringRedisTemplate.delete(activityStockService.getPurchasedUsersKey(activityId));
+        }
+    }
+
+    @Test
+    void precheckReturnsSoldOutOnlyForValidZeroStockWithoutExistingQualification() {
+        assertFalse(seckillRedisService.isDefinitelySoldOut(ACTIVITY_ID, 1001L));
+        activityStockService.initializeStock(ACTIVITY_ID, 1);
+        assertFalse(seckillRedisService.isDefinitelySoldOut(ACTIVITY_ID, 1001L));
+
+        assertEquals(SeckillRedisResult.SUCCESS, reserve(ACTIVITY_ID, 1001L));
+        assertFalse(seckillRedisService.isDefinitelySoldOut(ACTIVITY_ID, 1001L));
+        assertTrue(seckillRedisService.isDefinitelySoldOut(ACTIVITY_ID, 1002L));
+
+        String purchasedUsersKey = activityStockService.getPurchasedUsersKey(ACTIVITY_ID);
+        stringRedisTemplate.delete(purchasedUsersKey);
+        stringRedisTemplate.opsForValue().set(purchasedUsersKey, "invalid user set");
+        assertFalse(seckillRedisService.isDefinitelySoldOut(ACTIVITY_ID, 1002L));
+
+        stringRedisTemplate.delete(purchasedUsersKey);
+        stringRedisTemplate.opsForValue().set(activityStockService.getStockKey(ACTIVITY_ID), "00");
+        assertFalse(seckillRedisService.isDefinitelySoldOut(ACTIVITY_ID, 1002L));
+    }
+
+    @Test
+    void oneHundredConcurrentRequestsCanReserveOnlyFiftyUnits() throws Exception {
+        activityStockService.initializeStock(ACTIVITY_ID, 50);
+        var pool = Executors.newFixedThreadPool(20);
+        var start = new CountDownLatch(1);
+        try {
+            var results = new ArrayList<Future<SeckillRedisResult>>();
+            for (long userId = 1; userId <= 100; userId++) {
+                long fanId = userId;
+                String requestId = UUID.randomUUID().toString().replace("-", "");
+                reservationIds.add(requestId);
+                results.add(pool.submit(() -> {
+                    start.await();
+                    if (seckillRedisService.isDefinitelySoldOut(ACTIVITY_ID, fanId)) {
+                        return SeckillRedisResult.SOLD_OUT;
+                    }
+                    return seckillRedisService.trySeckill(requestId, ACTIVITY_ID, fanId);
+                }));
+            }
+            start.countDown();
+
+            int successful = 0;
+            for (var result : results) {
+                var reservation = result.get(10, TimeUnit.SECONDS);
+                if (reservation == SeckillRedisResult.SUCCESS) {
+                    successful++;
+                } else {
+                    assertEquals(SeckillRedisResult.SOLD_OUT, reservation);
+                }
+            }
+            assertEquals(50, successful);
+            assertEquals(0, activityStockService.getAvailableStock(ACTIVITY_ID));
+            assertEquals(50L, stringRedisTemplate.opsForSet().size(
+                    activityStockService.getPurchasedUsersKey(ACTIVITY_ID)));
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test

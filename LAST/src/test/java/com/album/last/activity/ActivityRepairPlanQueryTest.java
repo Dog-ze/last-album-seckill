@@ -1,5 +1,7 @@
 package com.album.last.activity;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.service.ActivityRepairPlanService;
 import com.album.last.activity.service.ActivityStockService;
 import com.album.last.auth.LoginUser;
@@ -57,7 +59,7 @@ class ActivityRepairPlanQueryTest {
             try (var session = sessions.openSession()) {
                 session.setDefaultReadOnly(true);
                 var tx = session.beginTransaction();
-                var service = new ActivityRepairPlanService(activities, session, redis, stock);
+                var service = new ActivityRepairPlanService(new SeckillRedisKeys(false), activities, session, redis, stock);
                 var plan = service.generate(new LoginUser(1L, "admin", UserRole.ADMIN), 4L);
                 assertEquals("NO_CHANGE", plan.conclusion());
                 assertEquals(19L, plan.stock().suggestedStock());

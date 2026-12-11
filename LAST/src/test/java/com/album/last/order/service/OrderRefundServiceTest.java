@@ -60,7 +60,7 @@ class OrderRefundServiceTest {
         assertEquals(NOW, order.getRefundedAt());
         assertEquals("与预期不符", order.getRefundReason());
         verify(orders).save(order);
-        verify(fulfillment).fulfillAfterOrderRefunded(order, NOW);
+        verify(fulfillment).enqueueAfterRefunded(order);
     }
 
     @Test

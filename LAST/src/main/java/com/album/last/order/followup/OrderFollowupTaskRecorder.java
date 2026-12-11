@@ -36,12 +36,13 @@ public class OrderFollowupTaskRecorder {
         tasks.save(task);
     }
     @Transactional(propagation = Propagation.MANDATORY)
-    public void recordDeferred(OrderEntity source) {
+    public void recordDeferred(OrderEntity source, OrderFollowupCause cause) {
         OrderFollowupTask task = new OrderFollowupTask();
         task.setSourceOrderId(source.getId());
         task.setActivityId(source.getActivityId());
         task.setFromUserId(source.getUserId());
         task.setPlanningPending(true);
+        task.setPlanningCause(java.util.Objects.requireNonNull(cause));
         tasks.save(task);
     }
 }

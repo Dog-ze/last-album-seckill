@@ -8,12 +8,14 @@ import com.album.last.auth.LoginUser;
 import com.album.last.notification.NotificationEntity;
 import com.album.last.notification.NotificationRepository;
 import com.album.last.notification.service.NotificationService;
+import com.album.last.order.refund.RefundRequestRepository;
 import com.album.last.notification.NotificationType;
 import com.album.last.order.OrderEntity;
 import com.album.last.order.OrderRepository;
 import com.album.last.order.OrderSource;
 import com.album.last.order.OrderStatus;
 import com.album.last.order.followup.OrderFollowupTaskRecorder;
+import static com.album.last.order.followup.OrderFollowupCause.*;
 import com.album.last.user.UserRole;
 import com.album.last.waitlist.WaitlistEntryEntity;
 import com.album.last.waitlist.WaitlistEntryRepository;
@@ -52,6 +54,8 @@ class OrderCancellationFlowTest {
     @Mock private AlbumRepository albums;
     @Mock private ActivityRepository activities;
 
+    private WaitlistFulfillmentService fulfillment;
+    private LocalDateTime planningTime;
     private OrderCancellationService cancellation;
     private OrderTimeoutService timeout;
     private FanOrderService payment;
@@ -61,7 +65,7 @@ class OrderCancellationFlowTest {
 
     @BeforeEach
     void setUp() {
-        WaitlistFulfillmentService fulfillment = new WaitlistFulfillmentService(
+        fulfillment = new WaitlistFulfillmentService(
                 entries, orders, recorder, new NotificationService(notices, org.mockito.Mockito.mock(org.springframework.context.ApplicationEventPublisher.class)), albums, activities);
         activity = new ActivityEntity();
         activity.setStatus(ActivityStatus.PUBLISHED);
@@ -70,7 +74,8 @@ class OrderCancellationFlowTest {
         lenient().when(activities.findByIdForUpdate(2L)).thenReturn(Optional.of(activity));
         cancellation = new OrderCancellationService(orders, fulfillment);
         timeout = new OrderTimeoutService(orders, fulfillment);
-        payment = new FanOrderService(orders, albums, activities, entries, timeout, mock(NotificationService.class));
+        payment = new FanOrderService(orders, albums, activities, entries, timeout,
+                mock(NotificationService.class), mock(RefundRequestRepository.class));
         original = new OrderEntity();
         original.setId(6L);
         original.setOrderNo("TEST-CANCEL-FLOW-6");
@@ -93,7 +98,7 @@ class OrderCancellationFlowTest {
     @ValueSource(booleans = {false, true})
     void cancelWithoutWaitlistReleasesOnlyOwnersQualification(boolean maintenanceEnabled) {
         activity.setMaintenanceEnabled(maintenanceEnabled);
-        cancellation.cancelPendingOrder(owner, 6L);
+        cancelAndPlan();
         assertEquals(OrderStatus.CLOSED, original.getStatus());
         assertEquals("用户主动取消", original.getCloseReason());
         verify(recorder).record(original, null);
@@ -105,7 +110,7 @@ class OrderCancellationFlowTest {
     void cancelOffersNextUserANewOrderAndCreatesNotice() {
         WaitlistEntryEntity next = nextWaitingEntry();
         prepareNextUser(next);
-        cancellation.cancelPendingOrder(owner, 6L);
+        cancelAndPlan();
         assertNextOrderAndNotice(next);
         verify(recorder).record(eq(original), any(OrderEntity.class));
     }
@@ -119,7 +124,7 @@ class OrderCancellationFlowTest {
 
         assertEquals(OrderStatus.CLOSED, original.getStatus());
         assertEquals("支付超时", original.getCloseReason());
-        verify(recorder).recordDeferred(original);
+        verify(recorder).recordDeferred(original, PAYMENT_TIMEOUT);
     }
 
     @Test
@@ -127,7 +132,7 @@ class OrderCancellationFlowTest {
         WaitlistEntryEntity originalEntry = prepareOriginalOffer();
         WaitlistEntryEntity next = nextWaitingEntry();
         prepareNextUser(next);
-        cancellation.cancelPendingOrder(owner, 6L);
+        cancelAndPlan();
         assertEquals(WaitlistStatus.CANCELLED, originalEntry.getStatus());
         assertEquals(original.getClosedAt(), originalEntry.getCancelledAt());
         assertNull(originalEntry.getExpiredAt());
@@ -138,7 +143,7 @@ class OrderCancellationFlowTest {
     @Test
     void cancelLastWaitlistOrderCancelsEntryAndReleasesStock() {
         WaitlistEntryEntity originalEntry = prepareOriginalOffer();
-        cancellation.cancelPendingOrder(owner, 6L);
+        cancelAndPlan();
         assertEquals(WaitlistStatus.CANCELLED, originalEntry.getStatus());
         assertNotNull(originalEntry.getCancelledAt());
         assertNull(originalEntry.getExpiredAt());
@@ -152,7 +157,8 @@ class OrderCancellationFlowTest {
         original.setPaymentDeadline(LocalDateTime.now().minusMinutes(1));
         assertFalse(timeout.closeIfExpired(6L));
         assertEquals("用户主动取消", original.getCloseReason());
-        verify(recorder, times(1)).record(original, null);
+        verify(recorder).recordDeferred(original, USER_CANCELLED);
+        verifyNoMoreInteractions(recorder);
         verify(orders, times(1)).save(original);
     }
 
@@ -164,7 +170,8 @@ class OrderCancellationFlowTest {
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
         assertEquals(OrderStatus.CLOSED, original.getStatus());
         assertNull(original.getPaidAt());
-        verify(recorder, times(1)).record(original, null);
+        verify(recorder).recordDeferred(original, USER_CANCELLED);
+        verifyNoMoreInteractions(recorder);
     }
 
     @Test
@@ -182,9 +189,12 @@ class OrderCancellationFlowTest {
     @Test
     void missingOriginalWaitlistRecordStopsBeforeExternalEffects() {
         original.setSource(OrderSource.WAITLIST);
+        cancellation.cancelPendingOrder(owner, 6L);
+        verify(recorder).recordDeferred(original, USER_CANCELLED);
         assertThrows(IllegalStateException.class,
-                () -> cancellation.cancelPendingOrder(owner, 6L));
-        verifyNoInteractions(recorder, notices);
+                () -> fulfillment.fulfillAfterOrderCancelled(original, LocalDateTime.now()));
+        verifyNoMoreInteractions(recorder);
+        verifyNoInteractions(notices);
         verify(orders, never()).saveAndFlush(any());
     }
 
@@ -193,20 +203,29 @@ class OrderCancellationFlowTest {
     void inconsistentOriginalWaitlistStateStopsBeforeReleasingStock(WaitlistStatus status) {
         WaitlistEntryEntity entry = prepareOriginalOffer();
         entry.setStatus(status);
+        cancellation.cancelPendingOrder(owner, 6L);
+        verify(recorder).recordDeferred(original, USER_CANCELLED);
         assertThrows(IllegalStateException.class,
-                () -> cancellation.cancelPendingOrder(owner, 6L));
+                () -> fulfillment.fulfillAfterOrderCancelled(original, LocalDateTime.now()));
         assertEquals(status, entry.getStatus());
-        verifyNoInteractions(recorder, notices);
+        verifyNoMoreInteractions(recorder);
+        verifyNoInteractions(notices);
     }
 
     @Test
     void taskRecordingFailureIsPropagated() {
-        prepareNextUser(nextWaitingEntry());
         IllegalStateException failure = new IllegalStateException("database unavailable");
-        doThrow(failure).when(recorder).record(eq(original), any(OrderEntity.class));
+        doThrow(failure).when(recorder).recordDeferred(original, USER_CANCELLED);
         assertSame(failure, assertThrows(IllegalStateException.class,
                 () -> cancellation.cancelPendingOrder(owner, 6L)));
         verifyNoInteractions(notices);
+    }
+
+    private void cancelAndPlan() {
+        cancellation.cancelPendingOrder(owner, 6L);
+        verify(recorder).recordDeferred(original, USER_CANCELLED);
+        planningTime = original.getClosedAt().plusSeconds(10);
+        fulfillment.fulfillAfterOrderCancelled(original, planningTime);
     }
 
     private WaitlistEntryEntity prepareOriginalOffer() {
@@ -256,7 +275,7 @@ class OrderCancellationFlowTest {
         assertEquals(new BigDecimal("188.00"), created.getTotalAmount());
         assertEquals(OrderStatus.PENDING_PAYMENT, created.getStatus());
         assertEquals(OrderSource.WAITLIST, created.getSource());
-        assertEquals(original.getClosedAt().plusMinutes(15), created.getPaymentDeadline());
+        assertEquals(planningTime.plusMinutes(15), created.getPaymentDeadline());
         assertNotNull(created.getOrderNo());
         assertNotEquals(original.getOrderNo(), created.getOrderNo());
         assertEquals(WaitlistStatus.OFFERED, next.getStatus());

@@ -27,8 +27,11 @@ test('refund flow provides a modal with a required reason input', () => {
   assert.match(source, /v-model="refundReason"/)
   assert.match(source, /required/)
   assert.match(source, /refundOrder\(order\.id, reason\)/)
-  assert.match(
-    source,
-    /await loadOrders\(\)\n\s+selectedRefundOrder\.value = null/,
+  assert.match(source, /refundRequest: response\.data/)
+  assert.match(source, /PENDING_MERCHANT: '待商家审核'/)
+  const api = readFileSync(
+    new URL('../src/api/order.js', import.meta.url),
+    'utf8',
   )
+  assert.match(api, /request\.post\(`\/fan\/orders\/\$\{orderId\}\/refund-requests`/)
 })

@@ -3,6 +3,8 @@ package com.album.last.order.followup;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.time.LocalDateTime;
 
 @Entity
@@ -51,6 +53,9 @@ public class OrderFollowupTask {
     private LocalDateTime nextRetryAt;
     @Column(name = "last_error", length = 1000)
     private String lastError;
+    @Column(name = "marker_expiry_processed_at")
+    private LocalDateTime markerExpiryProcessedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
     @Column(name = "updated_at", nullable = false)
@@ -59,6 +64,11 @@ public class OrderFollowupTask {
     // Null means legacy tasks were already planned.
     @Column(name = "planning_pending")
     private Boolean planningPending;
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "planning_cause", length = 32)
+    private OrderFollowupCause planningCause;
+
     @Column(name = "review_required")
     private Boolean reviewRequired;
 

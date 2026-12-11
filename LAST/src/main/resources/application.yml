@@ -54,3 +54,10 @@ app:
     stale-after-seconds: 120
     batch-size: 100
     max-batches-per-run: 5
+  deepseek:
+    api-key: ${DEEPSEEK_API_KEY:}
+    model: ${DEEPSEEK_MODEL:deepseek-flash}
+    timeout-seconds: 30
+    platform:
+      replies:
+        enabled: ${APP_DEEPSEEK_PLATFORM_REPLIES_ENABLED:true}

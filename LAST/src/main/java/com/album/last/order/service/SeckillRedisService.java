@@ -1,8 +1,11 @@
 package com.album.last.order.service;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.service.ActivityStockService;
 import com.album.last.order.seckill.SeckillRedisResult;
 import lombok.AllArgsConstructor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
@@ -15,6 +18,7 @@ import java.util.List;
 @Service
 @AllArgsConstructor
 public class SeckillRedisService {
+    private final SeckillRedisKeys redisKeys;
 
     // KEYS: stock, qualification, own marker, other-type marker.
     // ARGV: user, keep qualification, expected marker, duplicate?, read-only?
@@ -33,6 +37,8 @@ public class SeckillRedisService {
                 if reservationType ~= 'none' and reservationType ~= 'string' then return -4 end
                 local reservation = redis.call('GET', KEYS[5])
                 if not reservation then
+                    if ARGV[9] == '1' then return -6 end
+                    if ARGV[2] == '0' and redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then return -6 end
                     -- No reservation was made. Fence any delayed reservation without touching stock/users.
                     redis.call('SET', KEYS[5], ARGV[8])
                     redis.call('SET', KEYS[3], ARGV[3])
@@ -82,14 +88,38 @@ public class SeckillRedisService {
             return 1
             """;
 
+    private static final DefaultRedisScript<Long> SOLD_OUT_CHECK = new DefaultRedisScript<>("""
+            if redis.call('TYPE', KEYS[1]).ok ~= 'string' then return 0 end
+            if redis.call('GET', KEYS[1]) ~= '0' then return 0 end
+
+            local usersType = redis.call('TYPE', KEYS[2]).ok
+            if usersType ~= 'none' and usersType ~= 'set' then return 0 end
+            if redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then return 0 end
+            return 1
+            """, Long.class);
+
+    boolean isDefinitelySoldOut(Long activityId, Long userId) {
+        try {
+            Long result = stringRedisTemplate.execute(
+                    SOLD_OUT_CHECK,
+                    List.of(activityStockService.getStockKey(activityId),
+                            activityStockService.getPurchasedUsersKey(activityId)),
+                    userId.toString());
+            return Long.valueOf(1L).equals(result);
+        } catch (DataAccessException unavailable) {
+            // Fall back to the reservation path and its existing error handling.
+            return false;
+        }
+    }
+
     // Production callers must pass through DurableReservationService.
     SeckillRedisResult trySeckill(String requestId, Long activityId, Long userId) {
         new com.album.last.order.seckill.message.SeckillMessage(requestId, activityId, userId).validate();
         String identity = activityId + ":" + userId;
         Long result = stringRedisTemplate.execute(new DefaultRedisScript<>(TRACKED_RESERVATION_LUA, Long.class),
                 List.of(activityStockService.getStockKey(activityId), activityStockService.getPurchasedUsersKey(activityId),
-                        "seckill:reservation:" + requestId, "seckill:request-rollback:" + requestId,
-                        "seckill:duplicate-rollback:" + requestId),
+                        redisKeys.reservation(activityId, requestId), redisKeys.rollback(activityId, requestId, false),
+                        redisKeys.rollback(activityId, requestId, true)),
                 userId.toString(), "RESERVED:" + identity, "CANCELLED:" + identity);
         if (result == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "预占结果未知，请查询请求状态");
         return switch (result.intValue()) {
@@ -102,8 +132,8 @@ public class SeckillRedisService {
     }
 
     public void rollbackTrackedRequest(String requestId, Long activityId, Long userId,
-                                       boolean duplicate, boolean keepQualification) {
-        executeRequestRollback(requestId, activityId, userId, duplicate, keepQualification, false, true);
+                                       boolean duplicate, boolean keepQualification, boolean confirmed) {
+        executeRequestRollback(requestId, activityId, userId, duplicate, keepQualification, false, true, confirmed);
     }
 
     public void rollbackRequest(String requestId, Long activityId, Long userId) {
@@ -120,22 +150,25 @@ public class SeckillRedisService {
 
     private long executeRequestRollback(String requestId, Long activityId, Long userId,
                                         boolean duplicate, boolean keep, boolean readOnly) {
-        return executeRequestRollback(requestId, activityId, userId, duplicate, keep, readOnly, false);
+        return executeRequestRollback(requestId, activityId, userId, duplicate, keep, readOnly, false, false);
     }
 
     private long executeRequestRollback(String requestId, Long activityId, Long userId,
-                                        boolean duplicate, boolean keep, boolean readOnly, boolean tracked) {
+                                        boolean duplicate, boolean keep, boolean readOnly, boolean tracked, boolean confirmed) {
         new com.album.last.order.seckill.message.SeckillMessage(requestId, activityId, userId).validate();
-        String normalKey = "seckill:request-rollback:" + requestId;
-        String duplicateKey = "seckill:duplicate-rollback:" + requestId;
+        String normalKey = redisKeys.rollback(activityId, requestId, false);
+        String duplicateKey = redisKeys.rollback(activityId, requestId, true);
         String marker = (duplicate ? "DUPLICATE:" : "NORMAL:") + activityId + ":" + userId;
         Long result = stringRedisTemplate.execute(new DefaultRedisScript<>(REQUEST_ROLLBACK_LUA, Long.class),
                 List.of(activityStockService.getStockKey(activityId), activityStockService.getPurchasedUsersKey(activityId),
                         duplicate ? duplicateKey : normalKey, duplicate ? normalKey : duplicateKey,
-                        "seckill:reservation:" + requestId),
+                        redisKeys.reservation(activityId, requestId)),
                 userId.toString(), keep ? "1" : "0", marker, duplicate ? "1" : "0", readOnly ? "1" : "0",
                 tracked ? "1" : "0", "RESERVED:" + activityId + ":" + userId,
-                "CANCELLED:" + activityId + ":" + userId);
+                "CANCELLED:" + activityId + ":" + userId, confirmed ? "1" : "0");
+        if (Long.valueOf(-6L).equals(result)) {
+            throw new ReconciliationRequiredException("预扣标记缺失，请核对库存和抢购资格");
+        }
         if (result == null || !(result == 2L || (!readOnly && result == 1L) || (readOnly && result == 0L))) {
             if (result != null) throw new ReconciliationRequiredException("Request compensation rejected: result=" + result);
             else throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Redis compensation unavailable");

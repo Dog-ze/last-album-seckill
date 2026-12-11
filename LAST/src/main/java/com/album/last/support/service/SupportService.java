@@ -21,7 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @AllArgsConstructor
@@ -38,6 +40,19 @@ public class SupportService {
     private final SupportMessageRepository messageRepository;
 
     private final ApplicationEventPublisher eventPublisher;
+
+    @Transactional(readOnly = true)
+    public Map<Long, Long> getUnreadCountsByOrder(LoginUser loginUser, List<Long> orderIds) {
+        requireRole(loginUser, UserRole.FAN);
+        if (orderIds.isEmpty()) return Map.of();
+
+        Map<Long, Long> counts = new HashMap<>();
+        for (var row : messageRepository.countUnreadByOrderIds(
+                loginUser.getId(), orderIds.stream().distinct().toList())) {
+            counts.put(row.getOrderId(), row.getUnreadCount());
+        }
+        return counts;
+    }
 
     /**
      * 粉丝针对自己的订单创建客服会话。

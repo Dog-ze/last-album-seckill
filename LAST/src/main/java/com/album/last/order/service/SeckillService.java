@@ -50,10 +50,14 @@ public class SeckillService {
         }
         seckillEligibilityService.check(loginUser, activityId);
 
+        if (seckillRedisService.isDefinitelySoldOut(activityId, loginUser.getId())) {
+            return buildRedisFailedResponse(activityId, SeckillRedisResult.SOLD_OUT);
+        }
+
         String requestId = UUID.randomUUID().toString().replace("-", "");
         SeckillMessage message = new SeckillMessage(requestId, activityId, loginUser.getId());
         // The repository transaction must commit BEFORE any Redis reservation.
-        // If commit outcome is unknown we stop here; Redis has not been touched.
+        // If commit outcome is unknown we stop here without mutating Redis.
         createProcessingRequest(requestId, activityId, loginUser.getId());
         try {
             SeckillRedisResult result = seckillRedisService.trySeckill(requestId, activityId, loginUser.getId());

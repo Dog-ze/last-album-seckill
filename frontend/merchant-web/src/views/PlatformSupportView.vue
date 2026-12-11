@@ -4,9 +4,11 @@ import { useRouter } from 'vue-router'
 import request from '../api/request'
 import { logout } from '../api/merchant'
 import { useMerchantUserStore } from '../stores/merchant-user'
+import { createSupportSender } from '../../../shared/support-send.mjs'
 
 const router = useRouter()
 const store = useMerchantUserStore()
+const supportSender = createSupportSender()
 const conversation = ref(null)
 const messages = ref([])
 const messageList = ref(null)
@@ -71,7 +73,12 @@ async function sendMessage() {
   if (text.length > 1000) { errorMessage.value = '消息内容不能超过 1000 个字符'; return }
   sending.value = true; errorMessage.value = ''
   try {
-    await request.post(`/platform-support/conversations/${conversation.value.id}/messages`, { content: text })
+    const attempt = supportSender.prepare(conversation.value.id, text)
+    await request.post(`/platform-support/conversations/${attempt.conversationId}/messages`, {
+      content: attempt.content,
+      clientMessageId: attempt.clientMessageId,
+    })
+    supportSender.confirm(attempt)
     if (disposed) return
     if (content.value.trim() === text) content.value = ''
     if (activeRequest) await activeRequest

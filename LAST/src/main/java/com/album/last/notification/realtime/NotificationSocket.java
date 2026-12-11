@@ -4,8 +4,6 @@ import com.album.last.auth.LoginUser;
 import com.album.last.auth.TokenService;
 import com.album.last.user.UserRole;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.event.TransactionPhase;
-import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -69,7 +67,7 @@ public class NotificationSocket extends TextWebSocketHandler {
     }
 
     /**
-     * 第一条消息必须是粉丝或商家申请人的登录 Token。
+     * 第一条消息必须是粉丝、商家或商家申请人的登录 Token。
      *
      * 认证成功后，返回 READY。
      */
@@ -127,6 +125,7 @@ public class NotificationSocket extends TextWebSocketHandler {
 
     private boolean canReceiveNotification(LoginUser user) {
         return user != null && (user.getRole() == UserRole.FAN
+                || user.getRole() == UserRole.MERCHANT
                 || user.getRole() == UserRole.MERCHANT_APPLICANT);
     }
 
@@ -136,9 +135,6 @@ public class NotificationSocket extends TextWebSocketHandler {
      * 只向当前进程中属于目标用户的连接发送提示。
      * 如果 Token 已失效，不再发送。
      */
-    @TransactionalEventListener(
-            phase = TransactionPhase.AFTER_COMMIT
-    )
     public void onNotification(NotificationCreated event) {
         for (Connected client : clients.values()) {
             if (!client.userId().equals(event.userId())) {
@@ -164,10 +160,16 @@ public class NotificationSocket extends TextWebSocketHandler {
                     continue;
                 }
 
+                if (event.platformConversationId() != null && user.getRole() != UserRole.FAN) {
+                    continue;
+                }
+                String payload = event.platformConversationId() == null
+                        ? "NOTIFICATION"
+                        : "PLATFORM_REPLY:" + event.platformConversationId();
                 synchronized (client.session()) {
                     if (client.session().isOpen()) {
                         client.session().sendMessage(
-                                new TextMessage("NOTIFICATION")
+                                new TextMessage(payload)
                         );
                     }
                 }

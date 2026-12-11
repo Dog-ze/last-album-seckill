@@ -1,0 +1,9 @@
+spring:
+  data:
+    redis:
+      host: localhost
+      cluster:
+        nodes: ${LAST_REDIS_CLUSTER_NODES}
+app:
+  seckill:
+    cluster-keys: true

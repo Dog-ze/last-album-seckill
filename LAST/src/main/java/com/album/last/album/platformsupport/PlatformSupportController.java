@@ -9,8 +9,12 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,7 +26,10 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/platform-support")
@@ -30,10 +37,12 @@ import java.util.List;
 public class PlatformSupportController {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final Pattern CLIENT_MESSAGE_ID = Pattern.compile("[0-9a-f]{32}");
 
     private final EntityManager entityManager;
 
     private final MerchantRepository merchantRepository;
+    private final JdbcTemplate jdbc;
 
     /**
      * 商家获取自己的平台会话。
@@ -200,7 +209,7 @@ public class PlatformSupportController {
      * 商家或管理员发送消息。
      */
     @PostMapping("/conversations/{conversationId}/messages")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ApiResponse<MessageResponse> sendMessage(
             @AuthenticationPrincipal LoginUser loginUser,
 
@@ -237,15 +246,76 @@ public class PlatformSupportController {
         message.setSenderId(loginUser.getId());
         message.setSenderRole(loginUser.getRole().name());
         message.setContent(content);
+        message.setClientMessageId(normalizeClientMessageId(request.clientMessageId()));
         message.setRead(false);
 
-        entityManager.persist(message);
-        entityManager.flush();
+        if (message.getClientMessageId() == null) {
+            entityManager.persist(message);
+            entityManager.flush();
+            return ApiResponse.success("发送成功", toMessageResponse(message));
+        }
 
-        return ApiResponse.success(
-                "发送成功",
-                toMessageResponse(message)
-        );
+        message.setCreatedAt(LocalDateTime.now().truncatedTo(ChronoUnit.MICROS));
+        return ApiResponse.success("发送成功", insertOrReadSentMessage(message));
+    }
+
+    private static String normalizeClientMessageId(String value) {
+        if (value == null) return null;
+        String normalized = value.strip().toLowerCase(Locale.ROOT);
+        if (!CLIENT_MESSAGE_ID.matcher(normalized).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "消息编号格式无效");
+        }
+        return normalized;
+    }
+
+    private MessageResponse insertOrReadSentMessage(PlatformMessage message) {
+        var keyHolder = new GeneratedKeyHolder();
+        try {
+            jdbc.update(connection -> {
+                var statement = connection.prepareStatement("""
+                        INSERT INTO platform_message (
+                            conversation_id, sender_role, sender_id, client_message_id,
+                            content, is_read, created_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """, new String[]{"id"});
+                statement.setLong(1, message.getConversationId());
+                statement.setString(2, message.getSenderRole());
+                statement.setLong(3, message.getSenderId());
+                statement.setString(4, message.getClientMessageId());
+                statement.setString(5, message.getContent());
+                statement.setBoolean(6, message.isRead());
+                statement.setObject(7, message.getCreatedAt());
+                return statement;
+            }, keyHolder);
+        } catch (DuplicateKeyException duplicate) {
+            return readSentMessage(message, duplicate);
+        }
+
+        Number id = keyHolder.getKey();
+        if (id == null) throw new IllegalStateException("消息已插入但未取得主键");
+        message.setId(id.longValue());
+        return toMessageResponse(message);
+    }
+
+    private MessageResponse readSentMessage(PlatformMessage attempted, DuplicateKeyException duplicate) {
+        // READ_COMMITTED lets this query see the winning insert after a duplicate-key collision.
+        var existing = jdbc.query("""
+                SELECT id, conversation_id, sender_id, sender_role, content, created_at, is_read
+                FROM platform_message
+                WHERE conversation_id = ? AND sender_role = ? AND sender_id = ? AND client_message_id = ?
+                """, (row, index) -> new MessageResponse(
+                row.getLong("id"), row.getLong("conversation_id"), row.getLong("sender_id"),
+                row.getString("sender_role"), row.getString("content"),
+                row.getObject("created_at", LocalDateTime.class), row.getBoolean("is_read")
+        ), attempted.getConversationId(), attempted.getSenderRole(), attempted.getSenderId(),
+                attempted.getClientMessageId()).stream().findFirst().orElseThrow(() -> duplicate);
+        if (!existing.content().equals(attempted.getContent())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "同一消息编号不能用于发送不同内容"
+            );
+        }
+        return existing;
     }
 
     /**
@@ -520,7 +590,7 @@ public class PlatformSupportController {
         }
     }
 
-    public record SendMessageRequest(String content) {
+    public record SendMessageRequest(String content, String clientMessageId) {
     }
 
     public record MarkReadRequest(Long lastMessageId) {

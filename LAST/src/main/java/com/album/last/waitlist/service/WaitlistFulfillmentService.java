@@ -10,6 +10,7 @@ import com.album.last.order.OrderEntity;
 import com.album.last.order.OrderRepository;
 import com.album.last.order.OrderSource;
 import com.album.last.order.OrderStatus;
+import com.album.last.order.followup.OrderFollowupCause;
 import com.album.last.order.followup.OrderFollowupTaskRecorder;
 import com.album.last.waitlist.WaitlistEntryEntity;
 import com.album.last.waitlist.WaitlistEntryRepository;
@@ -34,7 +35,15 @@ public class WaitlistFulfillmentService {
     private final ActivityRepository activityRepository;
 
     public void enqueueAfterExpired(OrderEntity closedOrder) {
-        taskRecorder.recordDeferred(closedOrder);
+        taskRecorder.recordDeferred(closedOrder, OrderFollowupCause.PAYMENT_TIMEOUT);
+    }
+
+    public void enqueueAfterCancelled(OrderEntity order) {
+        taskRecorder.recordDeferred(order, OrderFollowupCause.USER_CANCELLED);
+    }
+
+    public void enqueueAfterRefunded(OrderEntity order) {
+        taskRecorder.recordDeferred(order, OrderFollowupCause.REFUNDED);
     }
 
     /**
@@ -67,7 +76,7 @@ public class WaitlistFulfillmentService {
     ) {
         updateOriginalWaitlist(
                 cancelledOrder,
-                now,
+                cancelledOrder.getClosedAt() != null ? cancelledOrder.getClosedAt() : now,
                 WaitlistStatus.OFFERED,
                 WaitlistStatus.CANCELLED
         );

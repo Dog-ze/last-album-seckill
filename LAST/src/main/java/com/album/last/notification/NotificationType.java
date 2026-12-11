@@ -12,5 +12,13 @@ public enum NotificationType {
     PAYMENT_SUCCESS,
 
     /** 付款截止时间即将到来。 */
-    PAYMENT_REMINDER
+    PAYMENT_REMINDER,
+
+    /** 退款催办通知。 */
+    REFUND_REMINDER,
+
+    REFUND_TRANSFER,
+
+    /** 退款审核结果。 */
+    REFUND_REVIEW_RESULT
 }

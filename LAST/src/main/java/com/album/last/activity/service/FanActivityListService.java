@@ -84,9 +84,13 @@ public class FanActivityListService {
                         Function.identity()
                 ));
 
-        List<ActivityListItemResponse> items = activityPage
-                .getContent()
-                .stream()
+        List<Long> onSaleIds = activityPage.getContent().stream()
+                .filter(activity -> FanActivitySaleState.isOnSale(activity, now))
+                .map(ActivityEntity::getId)
+                .toList();
+        Map<Long, Integer> stocks = activityStockService.getStocksForDisplay(onSaleIds);
+
+        List<ActivityListItemResponse> items = activityPage.getContent().stream()
                 .map(activity -> {
                     AlbumEntity album = albumMap.get(
                             activity.getAlbumId()
@@ -99,11 +103,8 @@ public class FanActivityListService {
                         );
                     }
 
-                    return toActivityListItem(
-                            activity,
-                            album,
-                            now
-                    );
+                    var state = FanActivitySaleState.resolve(activity, now, stocks.get(activity.getId()));
+                    return toActivityListItem(activity, album, state.status());
                 })
                 .toList();
 
@@ -122,32 +123,8 @@ public class FanActivityListService {
     private ActivityListItemResponse toActivityListItem(
             ActivityEntity activity,
             AlbumEntity album,
-            LocalDateTime now
+            String saleStatus
     ) {
-        String saleStatus;
-
-        if (now.isBefore(activity.getSaleStartTime())) {
-            /*
-             * 活动尚未开始时，显示“即将开售”。
-             */
-            saleStatus = "NOT_STARTED";
-        } else {
-            /*
-             * 活动开始后，从 Redis 查询当前库存。
-             *
-             * Redis 库存不可用时，保留原有异常，
-             * 不把库存读取失败误认为已售罄。
-             */
-            Integer remainingStock =
-                    activityStockService.getAvailableStock(
-                            activity.getId()
-                    );
-
-            saleStatus = remainingStock <= 0
-                    ? "SOLD_OUT"
-                    : "ON_SALE";
-        }
-
         return new ActivityListItemResponse(
                 activity.getId(),
                 activity.getName(),

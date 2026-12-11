@@ -23,6 +23,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -56,6 +58,27 @@ class SupportControllerTest {
     void unauthenticatedRequestsAreRejected() throws Exception {
         mvc.perform(get("/api/support/conversations/mine")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/support/orders/10/conversation")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void batchUnreadCountsValidateInputAndRequireFanIdentity() throws Exception {
+        String path = "/api/support/orders/unread-counts";
+        String moreThanOnePage = IntStream.rangeClosed(1, 51).mapToObj(Integer::toString)
+                .collect(Collectors.joining(",", "[", "]"));
+
+        mvc.perform(post(path).contentType("application/json").content("{\"orderIds\":[10]}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(path).header("Authorization", "Bearer merchant")
+                        .contentType("application/json").content("{\"orderIds\":[10]}"))
+                .andExpect(status().isForbidden());
+        for (String ids : new String[]{"null", "[0]", "[null]", moreThanOnePage}) {
+            mvc.perform(post(path).header("Authorization", "Bearer fan")
+                            .contentType("application/json").content("{\"orderIds\":" + ids + "}"))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post(path).header("Authorization", "Bearer fan")
+                        .contentType("application/json").content("{\"orderIds\":[]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
     }
 
     @Test

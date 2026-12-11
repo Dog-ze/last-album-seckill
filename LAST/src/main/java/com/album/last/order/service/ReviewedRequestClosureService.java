@@ -1,5 +1,7 @@
 package com.album.last.order.service;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.ActivityRepository;
 import com.album.last.activity.service.ActivityStockService;
 import com.album.last.order.*;
@@ -19,6 +21,7 @@ import java.util.*;
  * No guessed refund: a mismatch is reported without changing stock. */
 @Service @RequiredArgsConstructor @Slf4j
 public class ReviewedRequestClosureService {
+    private final SeckillRedisKeys redisKeys;
     private final SeckillRequestRepository requests;
     private final ActivityRepository activities;
     private final EntityManager em;
@@ -98,7 +101,7 @@ public class ReviewedRequestClosureService {
         args.add(String.valueOf(activity.getTotalStock() - orders.size()));
         args.add(String.valueOf(users.size())); args.addAll(users);
         for (var r : batch) {
-            keys.add("seckill:reservation:" + r.getRequestId());
+            keys.add(redisKeys.reservation(activityId, r.getRequestId()));
             args.add("CANCELLED:" + activityId + ":" + r.getUserId());
         }
         Long result = redis.execute(VERIFY_AND_FENCE, keys, args.toArray());

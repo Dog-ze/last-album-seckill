@@ -65,7 +65,7 @@ public class DuplicateOrderCompensationService {
                     || followupTasks.existsPendingQualification(request.getActivityId(), request.getUserId());
             if (request.usesTrackedReservation()) {
                 redis.rollbackTrackedRequest(request.getRequestId(), request.getActivityId(),
-                        request.getUserId(), true, keepQualification);
+                        request.getUserId(), true, keepQualification, request.hasConfirmedReservation());
             } else {
                 redis.rollbackDuplicateRequest(request.getRequestId(), request.getActivityId(),
                         request.getUserId(), keepQualification);

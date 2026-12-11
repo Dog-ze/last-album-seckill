@@ -15,6 +15,7 @@ public class FanActivityStatusResponse {
      * NOT_STARTED：未开始
      * ON_SALE：抢购进行中
      * SOLD_OUT：已售罄
+     * STOCK_UNAVAILABLE：库存暂不可用
      * ENDED：已结束
      */
     private String saleStatus;

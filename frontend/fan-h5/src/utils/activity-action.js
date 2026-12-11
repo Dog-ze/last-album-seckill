@@ -2,6 +2,7 @@ const actionTexts = {
   NOT_STARTED: '抢购暂未开始',
   ON_SALE: '立即抢购',
   SOLD_OUT: '加入候补',
+  STOCK_UNAVAILABLE: '库存暂不可用',
   ENDED: '本场活动已结束',
 }
 

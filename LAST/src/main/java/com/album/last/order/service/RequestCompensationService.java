@@ -61,7 +61,7 @@ public class RequestCompensationService {
         requireAvailableActivity(request.getActivityId());
         if (request.usesTrackedReservation()) {
             redis.rollbackTrackedRequest(message.requestId(), message.activityId(), message.userId(),
-                    false, hasProtectedQualification(request));
+                    false, hasProtectedQualification(request), request.hasConfirmedReservation());
         } else if (!redis.isRequestRollbackDone(message.requestId(), message.activityId(), message.userId(), false)) {
             if (hasProtectedQualification(request))
                 throw new ReconciliationRequiredException("Qualification belongs to another order/task; reconciliation required");

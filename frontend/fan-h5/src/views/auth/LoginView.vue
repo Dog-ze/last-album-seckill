@@ -24,8 +24,7 @@ async function handleLogin() {
       errorMessage.value = '该账号不是粉丝账号，请前往对应的商家端或管理端登录'
       return
     }
-    userStore.setLogin(result.data)
-    router.replace('/profile')
+    if (userStore.setLogin(result.data)) await router.replace('/profile')
   } catch (error) {
     errorMessage.value = error.message
   } finally {

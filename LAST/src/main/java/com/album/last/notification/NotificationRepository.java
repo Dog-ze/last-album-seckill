@@ -6,6 +6,9 @@ import java.util.Optional;
 
 public interface NotificationRepository extends JpaRepository<NotificationEntity, Long> {
 
+    org.springframework.data.domain.Slice<NotificationEntity> findByUserIdAndTypeOrderByIdDesc(
+            Long userId, NotificationType type, org.springframework.data.domain.Pageable pageable);
+
     /**
      * 查询某个用户某种类型下，最新的一条未读通知。
      * @param userId

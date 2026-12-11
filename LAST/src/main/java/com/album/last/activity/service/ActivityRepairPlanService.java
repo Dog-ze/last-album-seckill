@@ -1,5 +1,7 @@
 package com.album.last.activity.service;
 
+import com.album.last.order.seckill.SeckillRedisKeys;
+
 import com.album.last.activity.ActivityEntity;
 import com.album.last.activity.ActivityRepository;
 import com.album.last.auth.LoginUser;
@@ -29,6 +31,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class ActivityRepairPlanService {
+    private final SeckillRedisKeys redisKeys;
     private static final int MAX_RECORDS = 5000;
     private final ActivityRepository activityRepository;
     private final EntityManager entityManager;
@@ -219,7 +222,7 @@ public class ActivityRepairPlanService {
     private RedisSnapshot readRedis(Long id, List<OrderFollowupTask> tasks) {
         List<String> keys = new ArrayList<>();
         keys.add(stockService.getStockKey(id)); keys.add(stockService.getPurchasedUsersKey(id));
-        for (var task : tasks) keys.add("seckill:followup:done:" + task.getSourceOrderId());
+        for (var task : tasks) keys.add(redisKeys.followup(task.getActivityId(), task.getSourceOrderId()));
         try {
             List<?> values = redis.execute(READ_SCRIPT, keys, String.valueOf(MAX_RECORDS));
             if (values == null || values.size() != 6 || !(values.get(4) instanceof List<?> members)

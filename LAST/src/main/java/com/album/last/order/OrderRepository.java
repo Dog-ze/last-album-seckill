@@ -13,15 +13,33 @@ import java.util.List;
 import java.util.Optional;
 
 public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
+    Optional<OrderEntity> findByIdAndUserId(Long id, Long userId);
+
+    Optional<OrderEntity> findByOrderNoAndUserId(String orderNo, Long userId);
+
     @Query("select coalesce(max(o.id), 0) from OrderEntity o")
     long findScanUpperBound();
     @Query("select o.id from OrderEntity o where o.status = :status and o.paymentDeadline <= :now and o.id > :afterId and o.id <= :upperId order by o.id")
     List<Long> findExpiredBatch(@Param("status") OrderStatus status, @Param("now") LocalDateTime now,
         @Param("afterId") long afterId, @Param("upperId") long upperId, Pageable pageable);
 
-    @Query("select o.id from OrderEntity o where o.status = :status and o.paymentReminderSentAt is null and o.paymentDeadline > :now and o.paymentDeadline <= :windowEnd order by o.paymentDeadline, o.id")
-    List<Long> findPaymentReminderIds(@Param("status") OrderStatus status, @Param("now") LocalDateTime now,
-                                      @Param("windowEnd") LocalDateTime windowEnd, Pageable pageable);
+    interface PaymentReminderRow {
+        Long getId();
+        LocalDateTime getPaymentDeadline();
+    }
+
+    @Query("""
+            select o.id as id, o.paymentDeadline as paymentDeadline from OrderEntity o
+            where o.status = :status and o.paymentReminderSentAt is null
+              and o.paymentDeadline > :windowStart and o.paymentDeadline <= :windowEnd
+              and (o.paymentDeadline > :afterDeadline
+                   or (o.paymentDeadline = :afterDeadline and o.id > :afterId))
+            order by o.paymentDeadline, o.id
+            """)
+    List<PaymentReminderRow> findPaymentReminderBatch(
+            @Param("status") OrderStatus status, @Param("windowStart") LocalDateTime windowStart,
+            @Param("windowEnd") LocalDateTime windowEnd, @Param("afterDeadline") LocalDateTime afterDeadline,
+            @Param("afterId") long afterId, Pageable pageable);
 
     /**
      * 找出已经超过付款时间的订单编号。
